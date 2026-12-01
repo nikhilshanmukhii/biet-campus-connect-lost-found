@@ -1,0 +1,10 @@
+node_modules/
+dist/
+.env
+.env.local
+apps/api/data/
+apps/api/uploads/
+*.tsbuildinfo
+.DS_Store
+biet-campus-connect-lost-found-starter.zip
+CAMPUS_CONNECT_AUDIT/
