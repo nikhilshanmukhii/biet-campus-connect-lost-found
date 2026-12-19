@@ -13,7 +13,7 @@
   <link rel="preload" as="style" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@500;600;700;800&family=JetBrains+Mono:wght@500;600;700&display=swap" />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@500;600;700;800&family=JetBrains+Mono:wght@500;600;700&display=swap" rel="stylesheet" media="print" onload="this.media='all'" />
   <noscript><link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@500;600;700;800&family=JetBrains+Mono:wght@500;600;700&display=swap" rel="stylesheet" /></noscript>
-  <title>BIET Campus Connect — Lost &amp; Found Portal</title>
+  <title>BIET Lost &amp; Found</title>
   <style>
     :root {
       /* Auto-Machine Anti-Slop Tokens harmonized with BIET Institutional Palette */
@@ -6977,126 +6977,6 @@
       }
       .biet-crystal-orb-fallback {
         display: inline-flex !important;
-      }
-    }
-  </style>
-  <style id="clean-matte-fix">
-    /* Flat Matte Dark Mode Override (keeps light mode crisp & untouched) */
-    html[data-theme="dark"],
-    html[data-theme="dark"] body,
-    html[data-theme="dark"] .app-shell,
-    html[data-theme="dark"] .admin-shell,
-    html[data-theme="dark"] .admin-main,
-    html[data-theme="dark"] .student-app-frame {
-      background: #0B1930 !important;
-      background-image: none !important;
-    }
-
-    html[data-theme="dark"] .card,
-    html[data-theme="dark"] .item-card,
-    html[data-theme="dark"] .kpi-card,
-    html[data-theme="dark"] .stat-card,
-    html[data-theme="dark"] .biet-qa-card,
-    html[data-theme="dark"] .admin-shell .admin-main .biet-qa-card,
-    html[data-theme="dark"] .admin-shell .admin-main .biet-qa-card.biet-qa-card-accent,
-    html[data-theme="dark"] .role-hero-10k,
-    html[data-theme="dark"] .role-hero-10k.owner-variant,
-    html[data-theme="dark"] .role-hero-10k.admin-variant,
-    html[data-theme="dark"] .role-hero-10k.student-variant,
-    html[data-theme="dark"] .role-hero-10k.staff-variant,
-    html[data-theme="dark"] .hero-10k-preview {
-      background: #111F38 !important;
-      background-image: none !important;
-      border: 1px solid rgba(255, 255, 255, 0.08) !important;
-      box-shadow: none !important;
-      animation: none !important;
-    }
-
-    html[data-theme="dark"] .admin-shell .admin-main .biet-qa-card.biet-qa-card-accent .biet-qa-title,
-    html[data-theme="dark"] .admin-shell .admin-main .biet-qa-card.biet-qa-card-accent .biet-qa-sub,
-    html[data-theme="dark"] .admin-shell .admin-main .biet-qa-card.biet-qa-card-accent .biet-qa-count {
-      color: #F8FAFC !important;
-    }
-
-    html[data-theme="dark"] .admin-shell .admin-main .biet-qa-card.biet-qa-card-accent .biet-qa-icon {
-      background: rgba(229, 174, 43, 0.16) !important;
-      color: #E5AE2B !important;
-      border: 1px solid rgba(229, 174, 43, 0.32) !important;
-    }
-
-    /* Flat top-right icon buttons (remove glossy 3D white rings) */
-    html[data-theme="dark"] .cc-circle-btn,
-    html[data-theme="dark"] .bell-btn-light,
-    html[data-theme="dark"] .icon-btn,
-    html[data-theme="dark"] .topbar .btn-icon {
-      background: rgba(255, 255, 255, 0.06) !important;
-      border: 1px solid rgba(255, 255, 255, 0.1) !important;
-      box-shadow: none !important;
-      color: #E2E8F0 !important;
-    }
-
-    /* High-contrast Enable Alerts banner */
-    html[data-theme="dark"] .banner.banner-blue {
-      background: #111F38 !important;
-      border: 1px solid rgba(255, 255, 255, 0.1) !important;
-      color: #E2E8F0 !important;
-      box-shadow: none !important;
-    }
-    html[data-theme="dark"] .banner.banner-blue .small,
-    html[data-theme="dark"] .banner.banner-blue strong {
-      color: #E2E8F0 !important;
-    }
-    html[data-theme="dark"] button[data-action="enable-push-alerts"] {
-      background: #E5AE2B !important;
-      color: #0B1930 !important;
-      border: none !important;
-      font-weight: 700 !important;
-      box-shadow: none !important;
-    }
-
-    /* Flat matte primary buttons (zero neon yellow/cyan glow) */
-    html[data-theme="dark"] .btn-amber,
-    html[data-theme="dark"] .btn-navy,
-    html[data-theme="dark"] .btn-emerald,
-    html[data-theme="dark"] .hero-action-tile {
-      box-shadow: none !important;
-      filter: none !important;
-    }
-    html[data-theme="dark"] .btn-amber {
-      background: #E5AE2B !important;
-      color: #0B1930 !important;
-      border-color: #E5AE2B !important;
-    }
-
-    /* Remove glowing cyan bar under active Home tab in bottom nav */
-    html[data-theme="dark"] .mobile-bottom-nav .mnav-btn.active::before,
-    html[data-theme="dark"] .mobile-bottom-nav .mnav-btn.active::after,
-    html[data-theme="dark"] .admin-bottom-nav .abn-btn.active::before,
-    html[data-theme="dark"] .admin-bottom-nav .abn-btn.active::after {
-      box-shadow: none !important;
-      filter: none !important;
-    }
-    html[data-theme="dark"] .mobile-bottom-nav .mnav-btn.active,
-    html[data-theme="dark"] .admin-bottom-nav .abn-btn.active {
-      color: #E5AE2B !important;
-      box-shadow: none !important;
-    }
-
-    /* Responsive mobile spacing, stacked quick actions & clean header */
-    @media (max-width: 768px) {
-      .admin-shell .admin-main .biet-qa-grid,
-      .biet-qa-grid {
-        grid-template-columns: 1fr !important;
-      }
-      .student-main,
-      .admin-main,
-      #main-content {
-        padding-bottom: 108px !important;
-      }
-    }
-    @media (max-width: 480px) {
-      .mode-pill {
-        display: none !important;
       }
     }
   </style>
@@ -16568,20 +16448,39 @@
           const now = new Date().toISOString();
           const newItemId = makeClientId('itm');
           if (window.BIET_DATA_LAYER && window.BIET_DATA_LAYER.isLive()) {
-            persistLiveMutation('manual-reg-' + tag, () => window.BIET_DATA_LAYER.invokePrivilegedTransition('biet_admin_manual_register_item', {
-              p_item_id: newItemId,
-              p_physical_item_id: tag,
-              p_item_name: manualItemName,
-              p_category_id: String(rawCatId || ''),
-              p_found_location_id: String(rawLocId || ''),
-              p_storage_location_id: String(rawStId || ''),
-              p_public_description: manualDesc,
-              p_depositor_name: depName,
-              p_depositor_contact: depContact,
-              p_clue_label: clueLbl || null,
-              p_clue_detail: clueDet || null
-            }), () => {
+            const pendingPhotoDataUrl = STATE.manPhotoPreview || '';
+            persistLiveMutation('manual-reg-' + tag, async () => {
+              let uploadedPhotoPath = null;
+              if (pendingPhotoDataUrl) {
+                const up = await window.BIET_DATA_LAYER.uploadMediaDataUrl('item-photos', pendingPhotoDataUrl);
+                if (!up || !up.ok || !up.path) {
+                  return { ok: false, error: (up && up.error) || 'Item photo upload failed.' };
+                }
+                uploadedPhotoPath = up.path;
+              }
+              const rpcRes = await window.BIET_DATA_LAYER.invokePrivilegedTransition('biet_admin_manual_register_item', {
+                p_item_id: newItemId,
+                p_physical_item_id: tag,
+                p_item_name: manualItemName,
+                p_category_id: String(rawCatId || ''),
+                p_found_location_id: String(rawLocId || ''),
+                p_storage_location_id: String(rawStId || ''),
+                p_public_description: manualDesc,
+                p_depositor_name: depName,
+                p_depositor_contact: depContact,
+                p_clue_label: clueLbl || null,
+                p_clue_detail: clueDet || null,
+                p_photo_url: uploadedPhotoPath
+              });
+              if ((!rpcRes || !rpcRes.ok) && uploadedPhotoPath) {
+                try { await window.BIET_DATA_LAYER.deleteStorageObject('item-photos', uploadedPhotoPath); } catch (_err) {}
+              }
+              return rpcRes;
+            }, () => {
               STATE.lastManualResult = { physicalItemId: tag };
+              STATE.manPhotoPreview = null;
+              STATE.manPhotoName = null;
+              STATE.manPhotoError = null;
               toast('Manual item ' + tag + ' saved to database.');
               hydrateAuthenticatedLiveSession(true);
             });
