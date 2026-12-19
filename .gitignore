@@ -1,10 +1,17 @@
-node_modules/
-dist/
+# Secrets & local environment
 .env
-.env.local
-apps/api/data/
-apps/api/uploads/
-*.tsbuildinfo
-.DS_Store
-biet-campus-connect-lost-found-starter.zip
-CAMPUS_CONNECT_AUDIT/
+.env.*
+*.env
+supabase/.env.local
+supabase/.temp/
+supabase/.branches/
+
+# Backups, staging & scratch
+*.bak
+scratch/
+staging/
+.playwright-mcp/
+
+# Dependencies & archives
+node_modules/
+*.zip

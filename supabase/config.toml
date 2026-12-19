@@ -1,0 +1,23 @@
+# BIET Campus Connect — Supabase CLI Configuration
+project_id = "biet-campus-connect"
+
+[api]
+enabled = true
+schemas = ["public", "graphql_public"]
+extra_search_path = ["public", "extensions"]
+
+[auth]
+site_url = "https://biet-campus-connect.vercel.app"
+additional_redirect_urls = ["https://biet-campus-connect.vercel.app", "https://biet-campus-connect.vercel.app/auth/callback", "http://localhost:5173/auth/callback"]
+
+[functions.resolve-institutional-login]
+verify_jwt = false
+
+[functions.accept-campus-invitation]
+verify_jwt = false
+
+[functions.create-campus-user]
+verify_jwt = true
+
+[functions.upload-validated-media]
+verify_jwt = true
