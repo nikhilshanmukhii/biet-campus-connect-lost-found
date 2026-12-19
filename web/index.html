@@ -14123,20 +14123,26 @@
 
         if (STATE.phonePromptOpen && u && !String(u.phone || '').trim()) {
           html = `
-            <div class="modal-backdrop" role="presentation">
-              <div class="modal-card stack-md" role="dialog" aria-modal="true" aria-labelledby="phone-prompt-title" tabindex="-1" style="max-width:440px;">
-                <div class="stack-xs">
-                  <h2 id="phone-prompt-title" class="section-title" style="font-size:1.08rem;">${ic('phone', 18)} Add Your Mobile Number</h2>
-                  <p class="small muted">Only visible to the BIET Admin Desk for item handover verification.</p>
-                </div>
-                <form id="phone-prompt-form" class="stack-sm">
-                  <div class="field">
-                    <label class="label" for="phone-prompt-input">10-Digit Mobile Number *</label>
-                    <input id="phone-prompt-input" class="input mono" type="tel" inputmode="tel" autocomplete="tel" required placeholder="e.g. 9876543210 or +919876543210" />
-                    <span class="helper">Stored privately — never shown to other students.</span>
+            <div class="modal-backdrop biet-phone-backdrop" role="presentation">
+              <div class="modal-card biet-phone-card" role="dialog" aria-modal="true" aria-labelledby="phone-prompt-title" tabindex="-1">
+                <div class="biet-phone-header">
+                  <div class="biet-phone-badge" aria-hidden="true">
+                    <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="2.5" width="12" height="19" rx="2.5"/><path d="M10.5 18h3"/></svg>
                   </div>
-                  ${STATE.phonePromptError ? `<div class="small" style="color:var(--danger-700);font-weight:600;">${esc(STATE.phonePromptError)}</div>` : ''}
-                  <button type="submit" class="btn btn-navy" style="width:100%;min-height:44px;" ${STATE.phonePromptSaving ? 'disabled' : ''}>${STATE.phonePromptSaving ? 'Saving...' : 'Save Mobile Number'}</button>
+                  <h2 id="phone-prompt-title" class="biet-phone-title">Add your mobile number</h2>
+                  <p class="biet-phone-sub">Only visible to BIET Admin Desk for handover verification.</p>
+                </div>
+                <form id="phone-prompt-form" class="biet-phone-form" novalidate>
+                  <div class="biet-phone-field">
+                    <label class="biet-phone-label" for="phone-prompt-input">Mobile number</label>
+                    <div class="biet-phone-input-group">
+                      <span class="biet-phone-prefix" aria-hidden="true">+91</span>
+                      <input id="phone-prompt-input" class="biet-phone-input" type="tel" inputmode="numeric" maxlength="10" autocomplete="tel-national" required placeholder="98765 43210" aria-describedby="phone-prompt-privacy" />
+                    </div>
+                  </div>
+                  ${STATE.phonePromptError ? `<div class="biet-phone-error" role="alert">${esc(STATE.phonePromptError)}</div>` : ''}
+                  <button type="submit" class="biet-phone-submit" ${STATE.phonePromptSaving ? 'disabled' : ''}>${STATE.phonePromptSaving ? 'Saving...' : 'Save &amp; Continue'}</button>
+                  <p id="phone-prompt-privacy" class="biet-phone-privacy">Private · Never shown to other students</p>
                 </form>
               </div>
             </div>
@@ -15705,6 +15711,29 @@
           };
           reader.readAsText(el.files[0]);
         }
+      });
+
+      document.addEventListener('paste', function (e) {
+        const el = e.target;
+        if (!el || el.id !== 'phone-prompt-input') return;
+        const text = (e.clipboardData || window.clipboardData)?.getData('text') || '';
+        const digits = text.replace(/\D/g, '');
+        if (!digits) return;
+        e.preventDefault();
+        let clean = digits;
+        if (clean.length === 12 && clean.startsWith('91')) clean = clean.slice(2);
+        else if (clean.length === 11 && clean.startsWith('0')) clean = clean.slice(1);
+        else if (clean.length > 10) clean = clean.slice(-10);
+        el.value = clean.slice(0, 10);
+      });
+
+      document.addEventListener('input', function (e) {
+        const el = e.target;
+        if (!el || el.id !== 'phone-prompt-input') return;
+        let digits = el.value.replace(/\D/g, '');
+        if (digits.length === 12 && digits.startsWith('91')) digits = digits.slice(2);
+        else if (digits.length > 10) digits = digits.slice(0, 10);
+        if (el.value !== digits) el.value = digits;
       });
 
       document.addEventListener('submit', function (e) {
@@ -19386,6 +19415,214 @@ html[data-theme="dark"] .admin-shell{--g:rgba(30,38,58,.55);--e:rgba(255,255,255
     text-decoration: none;
   }
   .biet-clean-footer-links a:hover { text-decoration: underline; }
+</style>
+<style id="phone-prompt-style">
+  /* Clean, centered mobile-first "Add your mobile number" modal (matches minimalist login screen) */
+  html[data-theme="dark"] .modal-backdrop.biet-phone-backdrop,
+  .modal-backdrop.biet-phone-backdrop {
+    display: flex !important;
+    align-items: center !important;
+    justify-content: center !important;
+    padding: max(20px, env(safe-area-inset-top)) 0 max(20px, env(safe-area-inset-bottom)) !important;
+    background: rgba(7, 14, 28, 0.72) !important;
+    backdrop-filter: blur(8px) !important;
+    -webkit-backdrop-filter: blur(8px) !important;
+    overflow-y: auto !important;
+  }
+  .modal-card.biet-phone-card {
+    width: calc(100% - 40px) !important;
+    max-width: 360px !important;
+    max-height: calc(100dvh - 40px) !important;
+    margin: auto !important;
+    padding: 28px 24px !important;
+    border-radius: 20px !important;
+    background: #FFFFFF !important;
+    color: #0B1930 !important;
+    border: 1px solid rgba(11, 25, 48, 0.1) !important;
+    box-shadow: 0 20px 50px rgba(7, 14, 28, 0.28) !important;
+    overflow-y: auto !important;
+    animation: modalIn 0.18s ease-out !important;
+  }
+  html[data-theme="dark"] .modal-card.biet-phone-card {
+    background: #0F203B !important;
+    color: #F8FAFC !important;
+    border: 1px solid rgba(255, 255, 255, 0.1) !important;
+    box-shadow: 0 24px 60px rgba(0, 0, 0, 0.55) !important;
+  }
+  @media (max-width: 640px) {
+    .modal-backdrop.biet-phone-backdrop {
+      align-items: center !important;
+      justify-content: center !important;
+      padding: max(20px, env(safe-area-inset-top)) 0 max(20px, env(safe-area-inset-bottom)) !important;
+    }
+    .modal-card.biet-phone-card {
+      width: calc(100% - 40px) !important;
+      max-width: 360px !important;
+      border-radius: 20px !important;
+      margin: auto !important;
+    }
+  }
+  .biet-phone-header {
+    text-align: center;
+    margin-bottom: 22px;
+  }
+  .biet-phone-badge {
+    width: 48px;
+    height: 48px;
+    border-radius: 14px;
+    margin: 0 auto 14px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: #EEF2F7;
+    color: #0B1930;
+    border: 1px solid rgba(11, 25, 48, 0.1);
+  }
+  html[data-theme="dark"] .biet-phone-badge {
+    background: #132544;
+    color: #E5AE2B;
+    border: 1px solid rgba(255, 255, 255, 0.1);
+  }
+  .biet-phone-title {
+    margin: 0;
+    font-size: 1.2rem;
+    font-weight: 800;
+    letter-spacing: -0.02em;
+    color: #0B1930;
+    line-height: 1.25;
+  }
+  html[data-theme="dark"] .biet-phone-title { color: #F8FAFC; }
+  .biet-phone-sub {
+    margin: 6px 0 0;
+    font-size: 0.84rem;
+    line-height: 1.45;
+    color: #475569;
+    text-wrap: balance;
+  }
+  html[data-theme="dark"] .biet-phone-sub { color: #94A3B8; }
+  .biet-phone-form {
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+  }
+  .biet-phone-field {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+  .biet-phone-label {
+    font-size: 0.78rem;
+    font-weight: 600;
+    color: #334155;
+  }
+  html[data-theme="dark"] .biet-phone-label { color: #CBD5E1; }
+  .biet-phone-input-group {
+    height: 50px;
+    border-radius: 12px;
+    border: 1px solid rgba(11, 25, 48, 0.2);
+    background: #FFFFFF;
+    padding: 0 12px 0 8px;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    transition: border-color 0.15s ease, outline-color 0.15s ease;
+  }
+  .biet-phone-input-group:focus-within {
+    border-color: #0B1930;
+    outline: 2px solid rgba(11, 25, 48, 0.12);
+  }
+  html[data-theme="dark"] .biet-phone-input-group {
+    background: #132544;
+    border-color: rgba(255, 255, 255, 0.16);
+  }
+  html[data-theme="dark"] .biet-phone-input-group:focus-within {
+    border-color: #E5AE2B;
+    outline: 2px solid rgba(229, 174, 43, 0.24);
+  }
+  .biet-phone-prefix {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    height: 32px;
+    padding: 0 10px;
+    border-radius: 8px;
+    background: #EEF2F7;
+    color: #334155;
+    font-size: 0.86rem;
+    font-weight: 700;
+    flex-shrink: 0;
+    user-select: none;
+  }
+  html[data-theme="dark"] .biet-phone-prefix {
+    background: rgba(255, 255, 255, 0.08);
+    color: #CBD5E1;
+  }
+  #phone-prompt-input.biet-phone-input,
+  html[data-theme="dark"] #phone-prompt-input.biet-phone-input,
+  html[data-theme="light"] #phone-prompt-input.biet-phone-input {
+    width: 100%;
+    min-width: 0;
+    height: 100%;
+    margin: 0 !important;
+    padding: 0 !important;
+    border: none !important;
+    border-radius: 0 !important;
+    background: transparent !important;
+    box-shadow: none !important;
+    outline: none !important;
+    font-family: inherit !important;
+    font-size: 16px !important;
+    font-weight: 500;
+    letter-spacing: 0.02em;
+    color: #0B1930 !important;
+  }
+  #phone-prompt-input.biet-phone-input::placeholder { color: #94A3B8 !important; }
+  html[data-theme="dark"] #phone-prompt-input.biet-phone-input { color: #F8FAFC !important; }
+  html[data-theme="dark"] #phone-prompt-input.biet-phone-input::placeholder { color: #64748B !important; }
+  .biet-phone-error {
+    background: #FEF2F2;
+    border: 1px solid #FECACA;
+    color: #B91C1C;
+    border-radius: 10px;
+    padding: 8px 12px;
+    font-size: 0.78rem;
+    font-weight: 600;
+    text-align: center;
+  }
+  html[data-theme="dark"] .biet-phone-error {
+    background: rgba(185, 28, 28, 0.16);
+    border-color: rgba(248, 113, 113, 0.35);
+    color: #FECACA;
+  }
+  .biet-phone-submit {
+    width: 100%;
+    height: 50px;
+    border: none;
+    border-radius: 12px;
+    background: #0B1930;
+    color: #FFFFFF;
+    font-family: inherit;
+    font-size: 0.94rem;
+    font-weight: 600;
+    cursor: pointer;
+    box-shadow: none !important;
+    transition: opacity 0.15s ease, transform 0.12s ease;
+  }
+  .biet-phone-submit:hover { opacity: 0.92; }
+  .biet-phone-submit:active { transform: scale(0.99); }
+  .biet-phone-submit:disabled { opacity: 0.7; cursor: wait; }
+  html[data-theme="dark"] .biet-phone-submit {
+    background: #E5AE2B;
+    color: #0B1930;
+  }
+  .biet-phone-privacy {
+    margin: -2px 0 0;
+    text-align: center;
+    font-size: 0.75rem;
+    line-height: 1.4;
+    color: #64748B;
+  }
+  html[data-theme="dark"] .biet-phone-privacy { color: #94A3B8; }
 </style>
 </body>
 </html>
