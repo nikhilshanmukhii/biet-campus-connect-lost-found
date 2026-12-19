@@ -1,7 +1,16 @@
-// BIET Campus Connect — Service Worker for Background Web Push Alerts
+// BIET Campus Connect — Service Worker (Shell Cache + Background Web Push Alerts)
 'use strict';
 
 const APP_ORIGIN = 'https://biet-campus-connect.vercel.app';
+const SHELL_CACHE = 'biet-lf-shell-v1';
+const SHELL_ASSETS = [
+  '/',
+  '/manifest.webmanifest',
+  '/manifest-icon.svg',
+  '/assets/biet-crest.png',
+  '/assets/biet-emblem.png',
+];
+
 const ALLOWED_HASH_ROUTES = [
   '#/admin/claims',
   '#/admin/found-reports',
@@ -19,12 +28,70 @@ function sanitizeTargetUrl(raw) {
   return self.location.origin + '/#/notifications';
 }
 
-self.addEventListener('install', function () {
-  self.skipWaiting();
+function isCacheableShellRequest(req) {
+  if (!req || req.method !== 'GET') return false;
+  let url;
+  try {
+    url = new URL(req.url);
+  } catch (_err) {
+    return false;
+  }
+  // NEVER cache cross-origin (Supabase API/auth, CDNs, fonts) or env-config.js
+  if (url.origin !== self.location.origin) return false;
+  if (url.pathname === '/env-config.js' || url.pathname === '/sw.js') return false;
+  if (req.mode === 'navigate') return true;
+  return SHELL_ASSETS.includes(url.pathname) || url.pathname.startsWith('/assets/');
+}
+
+self.addEventListener('install', function (event) {
+  event.waitUntil(
+    caches.open(SHELL_CACHE).then(function (cache) {
+      return cache.addAll(SHELL_ASSETS).catch(function () { return undefined; });
+    }).then(function () {
+      return self.skipWaiting();
+    })
+  );
 });
 
 self.addEventListener('activate', function (event) {
-  event.waitUntil(self.clients.claim());
+  event.waitUntil(
+    caches.keys().then(function (keys) {
+      return Promise.all(
+        keys.filter(function (k) { return k !== SHELL_CACHE; }).map(function (k) { return caches.delete(k); })
+      );
+    }).then(function () {
+      return self.clients.claim();
+    })
+  );
+});
+
+self.addEventListener('fetch', function (event) {
+  if (!isCacheableShellRequest(event.request)) return;
+
+  const isNav = event.request.mode === 'navigate';
+  const cacheKey = isNav ? '/' : event.request;
+
+  // Stale-while-revalidate for static shell & instant repeat opens
+  event.respondWith(
+    caches.open(SHELL_CACHE).then(function (cache) {
+      return cache.match(cacheKey).then(function (cached) {
+        const networkFetch = fetch(event.request).then(function (res) {
+          if (res && res.ok && res.type === 'basic') {
+            cache.put(cacheKey, res.clone()).catch(function () { return undefined; });
+          }
+          return res;
+        }).catch(function () {
+          return cached;
+        });
+
+        if (cached) {
+          event.waitUntil(networkFetch.then(function () { return undefined; }).catch(function () { return undefined; }));
+          return cached;
+        }
+        return networkFetch;
+      });
+    })
+  );
 });
 
 self.addEventListener('push', function (event) {
