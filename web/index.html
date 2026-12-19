@@ -10770,6 +10770,62 @@
         `;
       }
 
+      function getQuickCategoryChips() {
+        const active = STATE.categories.filter((c) => c.isActive);
+        const preferred = [
+          { label: 'Electronics', re: /electron|phone|calc|gadget|laptop|earbud|charger/i },
+          { label: 'ID Cards', re: /id|card|wallet|badge/i },
+          { label: 'Keys', re: /key/i },
+          { label: 'Bags', re: /bag|backpack|pouch/i },
+        ];
+        const chips = [];
+        const usedIds = new Set();
+        preferred.forEach((p) => {
+          const hit = active.find((c) => p.re.test(c.name) && !usedIds.has(String(c.id)));
+          if (hit) {
+            usedIds.add(String(hit.id));
+            chips.push({ value: String(hit.id), label: p.label });
+          }
+        });
+        active.forEach((c) => {
+          if (chips.length < 4 && !usedIds.has(String(c.id)) && !/^other$/i.test(c.name)) {
+            usedIds.add(String(c.id));
+            chips.push({ value: String(c.id), label: c.name.length > 16 ? c.name.slice(0, 14) + '…' : c.name });
+          }
+        });
+        chips.push({ value: '__OTHER__', label: 'Other' });
+        return chips;
+      }
+
+      function getQuickLocationChips() {
+        const active = STATE.campusLocations.filter((l) => l.isActive);
+        const chips = [];
+        active.slice(0, 5).forEach((l) => {
+          if (!/^other$/i.test(l.name)) {
+            chips.push({ value: String(l.id), label: l.name.length > 18 ? l.name.slice(0, 16) + '…' : l.name });
+          }
+        });
+        chips.push({ value: '__OTHER__', label: 'Other' });
+        return chips;
+      }
+
+      function renderQuickWhenRow(prefix) {
+        return `
+          <div class="field">
+            <label class="label" for="${prefix}-at">When?</label>
+            <div class="biet-chip-row" data-when-group="${prefix}-at">
+              <button type="button" class="biet-chip active" data-when-target="${prefix}-at" data-when-mode="now">Just now</button>
+              <button type="button" class="biet-chip" data-when-target="${prefix}-at" data-when-mode="1h">1 hr ago</button>
+              <button type="button" class="biet-chip" data-when-target="${prefix}-at" data-when-mode="today">Earlier today</button>
+            </div>
+            <details class="biet-when-details">
+              <summary>Change date/time</summary>
+              <input id="${prefix}-at" class="input" type="datetime-local" value="${esc(toLocalDatetimeInputValue())}" style="margin-top:8px;" />
+            </details>
+          </div>
+        `;
+      }
+
       function renderReportLostPage() {
         const createdRef = STATE.lastLostRef;
         if (createdRef) {
@@ -10795,72 +10851,71 @@
             </div>
           `;
         }
-        const step = STATE.lostFormStep || 1;
+        const activeCats = STATE.categories.filter((c) => c.isActive);
+        const activeLocs = STATE.campusLocations.filter((l) => l.isActive);
+        const defaultCatVal = activeCats[0] ? String(activeCats[0].id) : '__OTHER__';
+        const defaultLocVal = activeLocs[0] ? String(activeLocs[0].id) : '__OTHER__';
+        const catChips = getQuickCategoryChips();
+        const locChips = getQuickLocationChips();
         return `
           <div class="stack-md">
             <div>
               <h1 class="page-title">Report a Lost Item</h1>
-              <p class="small muted" style="margin-top:3px;">Tell us what you lost in 2 quick steps. Fields marked * are required.</p>
-            </div>
-
-            <div class="form-steps-bar">
-              <div class="form-step-pill ${step === 1 ? 'active' : 'done'}">${step === 1 ? '1. What & Where' : '✓ 1. What & Where'}</div>
-              <div class="form-step-pill ${step === 2 ? 'active' : ''}">2. Details & Submit</div>
+              <p class="small muted" style="margin-top:3px;">Takes about 10 seconds — just pick the item, spot, and tap submit.</p>
             </div>
 
             <form id="report-lost-form" class="card stack-md">
-              <div id="lost-step-1" class="stack-md ${step === 1 ? '' : 'hidden'}">
-                <div class="field">
-                  <label class="label" for="lost-name">What did you lose? *</label>
-                  <input id="lost-name" class="input" required minlength="3" placeholder="e.g. Casio fx-991EX Calculator or Navy Backpack" />
-                  <span class="helper">Include brand, color, or model so others recognize it easily.</span>
+              <div class="field">
+                <label class="label" for="lost-name">What did you lose? *</label>
+                <input id="lost-name" class="input" required minlength="3" placeholder="e.g. Casio Calculator or Navy Backpack" />
+              </div>
+              <div id="lost-dup-box"></div>
+
+              <div class="field">
+                <label class="label" for="lost-cat">Category *</label>
+                <div class="biet-chip-row" data-select-chip-group="lost-cat">
+                  ${catChips.map((ch) => `<button type="button" class="biet-chip ${ch.value === defaultCatVal ? 'active' : ''}" data-select-target="lost-cat" data-select-val="${esc(ch.value)}">${esc(ch.label)}</button>`).join('')}
                 </div>
-                <div id="lost-dup-box"></div>
-                <div class="field">
-                  <label class="label" for="lost-cat">Category *</label>
-                  <select id="lost-cat" class="select">
-                    ${STATE.categories.filter((c) => c.isActive).map((c) => `<option value="${c.id}">${esc(c.name)}</option>`).join('')}
-                    <option value="__OTHER__">Other (enter manually)</option>
-                  </select>
-                  <div id="lost-cat-custom-wrap" class="hidden" style="margin-top:8px;">
-                    <input id="lost-cat-custom" class="input" placeholder="Enter category name..." />
-                  </div>
+                <select id="lost-cat" class="select" style="margin-top:8px;">
+                  ${activeCats.map((c) => `<option value="${c.id}">${esc(c.name)}</option>`).join('')}
+                  <option value="__OTHER__">Other (enter manually)</option>
+                </select>
+                <div id="lost-cat-custom-wrap" class="hidden" style="margin-top:8px;">
+                  <input id="lost-cat-custom" class="input" placeholder="Enter category name..." />
                 </div>
-                <div class="field">
-                  <label class="label" for="lost-loc">Where did you last see it? *</label>
-                  <select id="lost-loc" class="select">
-                    ${STATE.campusLocations.filter((l) => l.isActive).map((l) => `<option value="${l.id}">${esc(l.name)}</option>`).join('')}
-                    <option value="__OTHER__">Other (enter manually)</option>
-                  </select>
-                  <div id="lost-loc-custom-wrap" class="hidden" style="margin-top:8px;">
-                    <input id="lost-loc-custom" class="input" placeholder="Enter exact campus location..." />
-                  </div>
-                </div>
-                <div class="field">
-                  <label class="label" for="lost-at">When did you lose it? *</label>
-                  <input id="lost-at" class="input" type="datetime-local" required value="${esc(toLocalDatetimeInputValue())}" />
-                </div>
-                <div id="lost-step1-err" class="small" style="color:var(--danger-700);font-weight:600;"></div>
-                <button type="button" class="btn btn-navy" style="width:100%;min-height:46px;" data-action="lost-next-step">Continue ${ic('arrowRight', 15)}</button>
               </div>
 
-              <div id="lost-step-2" class="stack-md ${step === 2 ? '' : 'hidden'}">
-                <div class="field">
-                  <label class="label" for="lost-desc">Describe what it looks like *</label>
-                  <textarea id="lost-desc" class="textarea" required minlength="8" placeholder="e.g. Black scientific calculator with slide-on protective case"></textarea>
-                  <span class="helper">Visible publicly so anyone who finds it can match it.</span>
+              <div class="field">
+                <label class="label" for="lost-loc">Where did you last see it? *</label>
+                <div class="biet-chip-row" data-select-chip-group="lost-loc">
+                  ${locChips.map((ch) => `<button type="button" class="biet-chip ${ch.value === defaultLocVal ? 'active' : ''}" data-select-target="lost-loc" data-select-val="${esc(ch.value)}">${esc(ch.label)}</button>`).join('')}
                 </div>
-                <div class="field">
-                  <label class="label" for="lost-details">Private proof only you know (optional)</label>
-                  <input id="lost-details" class="input" placeholder="e.g. Initials inside battery cover or keychain" />
-                  <span class="helper">Kept hidden from public view to help verify you are the owner.</span>
-                  <span class="helper">Privacy tip: Do not upload photos showing Aadhaar numbers, ATM/card CVVs, passwords, or private IDs.</span>
-                </div>
-                <div style="display:grid;grid-template-columns:1fr 1.6fr;gap:10px;">
-                  <button type="button" class="btn btn-outline" style="min-height:46px;" data-action="lost-prev-step">${ic('arrowLeft', 15)} Back</button>
-                  <button type="submit" class="btn btn-navy" style="min-height:46px;">Submit Lost Report</button>
+                <select id="lost-loc" class="select" style="margin-top:8px;">
+                  ${activeLocs.map((l) => `<option value="${l.id}">${esc(l.name)}</option>`).join('')}
+                  <option value="__OTHER__">Other (enter manually)</option>
+                </select>
+                <div id="lost-loc-custom-wrap" class="hidden" style="margin-top:8px;">
+                  <input id="lost-loc-custom" class="input" placeholder="Enter exact campus location..." />
                 </div>
               </div>
+
+              ${renderQuickWhenRow('lost')}
+
+              <div class="field">
+                <label class="label" for="lost-desc">Short note (optional)</label>
+                <textarea id="lost-desc" class="textarea" rows="2" placeholder='e.g. "Black cover, left on 2nd row desk"'></textarea>
+              </div>
+
+              <details class="biet-when-details">
+                <summary>Private proof only you know (optional)</summary>
+                <div class="field" style="margin-top:8px;">
+                  <input id="lost-details" class="input" placeholder="e.g. Initials inside battery cover or keychain" />
+                  <span class="helper">Hidden from public view to help verify ownership.</span>
+                  <span class="helper">Privacy tip: Do not upload photos showing Aadhaar numbers, ATM/card CVVs, passwords, or private IDs.</span>
+                </div>
+              </details>
+
+              <button type="submit" class="btn btn-navy" style="width:100%;min-height:48px;font-weight:700;">Submit Report</button>
             </form>
           </div>
         `;
@@ -10893,81 +10948,75 @@
             </div>
           `;
         }
-        const step = STATE.foundFormStep || 1;
+        const activeCats = STATE.categories.filter((c) => c.isActive);
+        const activeLocs = STATE.campusLocations.filter((l) => l.isActive);
+        const defaultCatVal = activeCats[0] ? String(activeCats[0].id) : '__OTHER__';
+        const defaultLocVal = activeLocs[0] ? String(activeLocs[0].id) : '__OTHER__';
+        const catChips = getQuickCategoryChips();
+        const locChips = getQuickLocationChips();
         return `
           <div class="stack-md">
             <div>
               <h1 class="page-title">Report a Found Item</h1>
-              <p class="small muted" style="margin-top:3px;">Log what you found in 2 quick steps, then hand it in at the Admin Office.</p>
-            </div>
-
-            <div class="form-steps-bar">
-              <div class="form-step-pill ${step === 1 ? 'active' : 'done'}">${step === 1 ? '1. Photo & Details' : '✓ 1. Photo & Details'}</div>
-              <div class="form-step-pill ${step === 2 ? 'active' : ''}">2. Description & Submit</div>
+              <p class="small muted" style="margin-top:3px;">Snap a photo, tap category &amp; location, and submit in seconds.</p>
             </div>
 
             <form id="report-found-form" class="card stack-md">
-              <div id="found-step-1" class="stack-md ${step === 1 ? '' : 'hidden'}">
-                <div class="field">
-                  <label class="label" for="found-photo-file">Add Item Photo (Optional · Camera or Gallery, max 5 MB)</label>
-                  <div class="found-photo-actions">
-                    <button type="button" class="btn btn-navy found-photo-action-btn" data-action="open-found-camera">${ic('camera', 16)} Take Photo</button>
-                    <button type="button" class="btn btn-outline found-photo-action-btn" data-action="trigger-found-upload">${ic('plusCircle', 16)} Upload Photo</button>
-                  </div>
-                  <input id="found-camera-file" class="hidden" type="file" accept="image/*" capture="environment" />
-                  <input id="found-photo-file" class="hidden" type="file" accept="image/jpeg,image/png,image/webp" />
-                  <div id="found-photo-preview-wrap">${STATE.foundPhotoPreview ? `<div class="stack-xs" style="margin-top:10px;"><div class="row-between card-subtle" style="padding:8px 10px;"><div class="row" style="gap:8px;"><img src="${STATE.foundPhotoPreview}" alt="Selected item preview" style="width:44px;height:44px;border-radius:8px;object-fit:cover;" /><div class="xsmall"><strong>${esc(STATE.foundPhotoName || "Selected photo")}</strong><div class="muted">Local preview attached (cloud upload activates with Supabase Storage)</div></div></div><button type="button" class="btn btn-sm btn-outline" data-action="clear-found-photo">Remove</button></div><img src="${STATE.foundPhotoPreview}" alt="Selected item preview" style="max-height:160px;width:100%;border-radius:10px;border:1px solid var(--border);object-fit:cover;" /></div>` : ""}</div>
-                  <span class="helper">Snap a quick photo with your camera or upload from gallery, then fill in the item details below.</span>
-                  <span class="helper">Privacy tip: Do not upload photos showing Aadhaar numbers, ATM/card CVVs, passwords, or private IDs.</span>
-                  ${STATE.foundPhotoError ? `<div class="small" style="color:var(--danger-700);font-weight:600;margin-top:4px;">${esc(STATE.foundPhotoError)}</div>` : ''}
+              <div class="field">
+                <label class="label" for="found-name">What did you find? *</label>
+                <input id="found-name" class="input" required minlength="3" placeholder="e.g. Black Steel Water Bottle or Charger" />
+              </div>
+              <div id="found-dup-box"></div>
+
+              <div class="field">
+                <label class="label" for="found-photo-file">Photo (optional · max 5 MB)</label>
+                <div class="found-photo-actions">
+                  <button type="button" class="btn btn-navy found-photo-action-btn" data-action="open-found-camera">${ic('camera', 16)} Take Photo</button>
+                  <button type="button" class="btn btn-outline found-photo-action-btn" data-action="trigger-found-upload">${ic('plusCircle', 16)} Gallery</button>
                 </div>
-                <div class="field">
-                  <label class="label" for="found-name">What did you find? *</label>
-                  <input id="found-name" class="input" required minlength="3" placeholder="e.g. Black Steel Water Bottle or Samsung Charger" />
-                </div>
-                <div id="found-dup-box"></div>
-                <div class="field">
-                  <label class="label" for="found-cat">Category *</label>
-                  <select id="found-cat" class="select">
-                    ${STATE.categories.filter((c) => c.isActive).map((c) => `<option value="${c.id}">${esc(c.name)}</option>`).join('')}
-                    <option value="__OTHER__">Other (enter manually)</option>
-                  </select>
-                  <div id="found-cat-custom-wrap" class="hidden" style="margin-top:8px;">
-                    <input id="found-cat-custom" class="input" placeholder="Enter category name..." />
-                  </div>
-                </div>
-                <div class="field">
-                  <label class="label" for="found-loc">Where did you find it? *</label>
-                  <select id="found-loc" class="select">
-                    ${STATE.campusLocations.filter((l) => l.isActive).map((l) => `<option value="${l.id}">${esc(l.name)}</option>`).join('')}
-                    <option value="__OTHER__">Other (enter manually)</option>
-                  </select>
-                  <div id="found-loc-custom-wrap" class="hidden" style="margin-top:8px;">
-                    <input id="found-loc-custom" class="input" placeholder="Enter exact campus location..." />
-                  </div>
-                </div>
-                <div class="field">
-                  <label class="label" for="found-at">When did you find it? *</label>
-                  <input id="found-at" class="input" type="datetime-local" required value="${esc(toLocalDatetimeInputValue())}" />
-                </div>
-                <div id="found-step1-err" class="small" style="color:var(--danger-700);font-weight:600;"></div>
-                <button type="button" class="btn btn-amber" style="width:100%;min-height:46px;" data-action="found-next-step">Continue ${ic('arrowRight', 15)}</button>
+                <input id="found-camera-file" class="hidden" type="file" accept="image/*" capture="environment" />
+                <input id="found-photo-file" class="hidden" type="file" accept="image/jpeg,image/png,image/webp" />
+                <div id="found-photo-preview-wrap">${STATE.foundPhotoPreview ? `<div class="stack-xs" style="margin-top:10px;"><div class="row-between card-subtle" style="padding:8px 10px;"><div class="row" style="gap:8px;"><img src="${STATE.foundPhotoPreview}" alt="Selected item preview" style="width:44px;height:44px;border-radius:8px;object-fit:cover;" /><div class="xsmall"><strong>${esc(STATE.foundPhotoName || "Selected photo")}</strong><div class="muted">Ready to upload securely (EXIF stripped)</div></div></div><button type="button" class="btn btn-sm btn-outline" data-action="clear-found-photo">Remove</button></div><img src="${STATE.foundPhotoPreview}" alt="Selected item preview" style="max-height:160px;width:100%;border-radius:10px;border:1px solid var(--border);object-fit:cover;" /></div>` : ""}</div>
+                <span class="helper">Privacy tip: Do not upload photos showing Aadhaar numbers, ATM/card CVVs, passwords, or private IDs.</span>
+                ${STATE.foundPhotoError ? `<div class="small" style="color:var(--danger-700);font-weight:600;margin-top:4px;">${esc(STATE.foundPhotoError)}</div>` : ''}
               </div>
 
-              <div id="found-step-2" class="stack-md ${step === 2 ? '' : 'hidden'}">
-                <div class="banner banner-blue small">
-                  ${ic('shieldCheck', 16)}
-                  <div class="banner-body"><strong>Public Visibility:</strong> Item title, category, location, and public description will be visible to BIET students &amp; staff. Keep private serial numbers, ID numbers, and contact info out of this field.</div>
+              <div class="field">
+                <label class="label" for="found-cat">Category *</label>
+                <div class="biet-chip-row" data-select-chip-group="found-cat">
+                  ${catChips.map((ch) => `<button type="button" class="biet-chip ${ch.value === defaultCatVal ? 'active' : ''}" data-select-target="found-cat" data-select-val="${esc(ch.value)}">${esc(ch.label)}</button>`).join('')}
                 </div>
-                <div class="field">
-                  <label class="label" for="found-desc">Describe what it looks like *</label>
-                  <textarea id="found-desc" class="textarea" required minlength="8" placeholder="e.g. Matte black insulated bottle found under Reading Hall table 6"></textarea>
-                </div>
-                <div style="display:grid;grid-template-columns:1fr 1.6fr;gap:10px;">
-                  <button type="button" class="btn btn-outline" style="min-height:46px;" data-action="found-prev-step">${ic('arrowLeft', 15)} Back</button>
-                  <button type="submit" class="btn btn-amber" style="min-height:46px;">Submit Found Report</button>
+                <select id="found-cat" class="select" style="margin-top:8px;">
+                  ${activeCats.map((c) => `<option value="${c.id}">${esc(c.name)}</option>`).join('')}
+                  <option value="__OTHER__">Other (enter manually)</option>
+                </select>
+                <div id="found-cat-custom-wrap" class="hidden" style="margin-top:8px;">
+                  <input id="found-cat-custom" class="input" placeholder="Enter category name..." />
                 </div>
               </div>
+
+              <div class="field">
+                <label class="label" for="found-loc">Where did you find it? *</label>
+                <div class="biet-chip-row" data-select-chip-group="found-loc">
+                  ${locChips.map((ch) => `<button type="button" class="biet-chip ${ch.value === defaultLocVal ? 'active' : ''}" data-select-target="found-loc" data-select-val="${esc(ch.value)}">${esc(ch.label)}</button>`).join('')}
+                </div>
+                <select id="found-loc" class="select" style="margin-top:8px;">
+                  ${activeLocs.map((l) => `<option value="${l.id}">${esc(l.name)}</option>`).join('')}
+                  <option value="__OTHER__">Other (enter manually)</option>
+                </select>
+                <div id="found-loc-custom-wrap" class="hidden" style="margin-top:8px;">
+                  <input id="found-loc-custom" class="input" placeholder="Enter exact campus location..." />
+                </div>
+              </div>
+
+              ${renderQuickWhenRow('found')}
+
+              <div class="field">
+                <label class="label" for="found-desc">Short note (optional)</label>
+                <textarea id="found-desc" class="textarea" rows="2" placeholder='e.g. "Black cover, left on 2nd row desk"'></textarea>
+              </div>
+
+              <button type="submit" class="btn btn-amber" style="width:100%;min-height:48px;font-weight:700;">Submit Report</button>
             </form>
           </div>
         `;
@@ -11583,7 +11632,6 @@
 
               <div class="admin-nav-group">Operational Access</div>
               <button type="button" class="admin-nav-btn" data-nav="/admin/dashboard">
-                <span class="admin-nav-btn-left">${ic('layers', 15)}<span>Open Admin Desk</span></span>
               </button>
             </nav>
 
@@ -16157,7 +16205,9 @@
           const locId = rawLocVal === '__OTHER__' ? Number(fallbackLocId) || fallbackLocId : Number(rawLocVal);
           const customTags = [customCat ? ('[Category: ' + customCat + ']') : '', customLoc ? ('[Location: ' + customLoc + ']') : ''].filter(Boolean).join(' ');
           const rawDesc = document.getElementById('lost-desc').value.trim();
-          const fullDesc = customTags ? (customTags + ' ' + rawDesc) : rawDesc;
+          const defaultLostDesc = 'Lost item reported near ' + (customLoc || getLocName(locId) || 'BIET Campus');
+          const safeLostDesc = rawDesc || defaultLostDesc;
+          const fullDesc = customTags ? (customTags + ' ' + safeLostDesc) : safeLostDesc;
           const lostVal = document.getElementById('lost-at') ? document.getElementById('lost-at').value : '';
           const lostIso = lostVal ? new Date(lostVal).toISOString() : new Date().toISOString();
           const newLostRow = {
@@ -16216,10 +16266,12 @@
           const locId = rawFoundLoc === '__OTHER__' ? Number(fbFoundLocId) || fbFoundLocId : Number(rawFoundLoc);
           const foundCustomTags = [customFoundCat ? ('[Category: ' + customFoundCat + ']') : '', customFoundLoc ? ('[Location: ' + customFoundLoc + ']') : ''].filter(Boolean).join(' ');
           const rawFoundDesc = document.getElementById('found-desc').value.trim();
-          const descVal = foundCustomTags ? (foundCustomTags + ' ' + rawFoundDesc) : rawFoundDesc;
-          if (itemName.length < 3 || descVal.length < 5) {
+          const defaultFoundDesc = 'Found item reported at ' + (customFoundLoc || getLocName(locId) || 'BIET Campus');
+          const safeFoundDesc = rawFoundDesc || defaultFoundDesc;
+          const descVal = foundCustomTags ? (foundCustomTags + ' ' + safeFoundDesc) : safeFoundDesc;
+          if (itemName.length < 3) {
             STATE.isSubmitting = false;
-            toast('Please enter a valid item title (min 3 chars) and description (min 5 chars).');
+            toast('Please enter a valid item name (min 3 characters).');
             return;
           }
           const foundVal = document.getElementById('found-at') ? document.getElementById('found-at').value : '';
@@ -19177,6 +19229,46 @@ html[data-theme="dark"] .admin-shell{--g:rgba(30,38,58,.55);--e:rgba(255,255,255
       const f = e.target.files && e.target.files[0];
       if (f) window.dispatchEvent(new CustomEvent('biet-man-photo-change', { detail: { file: f } }));
     }
+    if (e.target && ['lost-cat', 'lost-loc', 'found-cat', 'found-loc'].includes(e.target.id)) {
+      const grp = document.querySelector('[data-select-chip-group="' + e.target.id + '"]');
+      if (grp) {
+        grp.querySelectorAll('.biet-chip').forEach(function (btn) {
+          btn.classList.toggle('active', btn.getAttribute('data-select-val') === String(e.target.value));
+        });
+      }
+    }
+  });
+  document.addEventListener('click', function (e) {
+    const selChip = e.target && e.target.closest ? e.target.closest('[data-select-target]') : null;
+    if (selChip) {
+      const targetId = selChip.getAttribute('data-select-target');
+      const val = selChip.getAttribute('data-select-val');
+      const sel = document.getElementById(targetId);
+      if (sel) {
+        sel.value = val;
+        sel.dispatchEvent(new Event('change', { bubbles: true }));
+      }
+      if (val === '__OTHER__') {
+        const cust = document.getElementById(targetId + '-custom');
+        if (cust) setTimeout(function () { cust.focus(); }, 30);
+      }
+      return;
+    }
+    const whenChip = e.target && e.target.closest ? e.target.closest('[data-when-target]') : null;
+    if (whenChip) {
+      const targetId = whenChip.getAttribute('data-when-target');
+      const mode = whenChip.getAttribute('data-when-mode');
+      const inp = document.getElementById(targetId);
+      const grp = whenChip.closest('[data-when-group]');
+      if (grp) grp.querySelectorAll('.biet-chip').forEach(function (b) { b.classList.toggle('active', b === whenChip); });
+      if (inp) {
+        const d = new Date();
+        if (mode === '1h') d.setTime(d.getTime() - 3600000);
+        else if (mode === 'today') { d.setTime(d.getTime() - (d.getHours() >= 12 ? 4 : 3) * 3600000); }
+        const off = d.getTimezoneOffset() * 60000;
+        inp.value = new Date(d.getTime() - off).toISOString().slice(0, 16);
+      }
+    }
   });
   document.addEventListener('input', function (e) {
     if (e.target && e.target.id === 'login-activity-search') {
@@ -19766,6 +19858,74 @@ html[data-theme="dark"] .admin-shell{--g:rgba(30,38,58,.55);--e:rgba(255,255,255
       flex: 1 1 auto !important;
       min-width: 0 !important;
     }
+  }
+</style>
+<style id="easy-report-style">
+  /* 10-second mobile quick-pick chips for Report Found & Report Lost */
+  .biet-chip-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 7px;
+    margin-top: 2px;
+  }
+  .biet-chip {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-height: 34px;
+    padding: 6px 12px;
+    border-radius: 999px;
+    border: 1px solid rgba(11, 25, 48, 0.16);
+    background: #FFFFFF;
+    color: #334155;
+    font-family: inherit;
+    font-size: 0.78rem;
+    font-weight: 600;
+    cursor: pointer;
+    white-space: nowrap;
+    max-width: 100%;
+    transition: background-color 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+  }
+  .biet-chip:hover {
+    border-color: rgba(11, 25, 48, 0.35);
+    color: #0B1930;
+  }
+  .biet-chip.active {
+    background: #0B1930;
+    border-color: #0B1930;
+    color: #FFFFFF;
+  }
+  #report-found-form .biet-chip.active {
+    background: #E5AE2B;
+    border-color: #E5AE2B;
+    color: #0B1930;
+  }
+  html[data-theme="dark"] .biet-chip {
+    background: #132544;
+    border-color: rgba(255, 255, 255, 0.14);
+    color: #CBD5E1;
+  }
+  html[data-theme="dark"] .biet-chip.active {
+    background: #E5AE2B;
+    border-color: #E5AE2B;
+    color: #0B1930;
+  }
+  .biet-when-details {
+    margin-top: 6px;
+  }
+  .biet-when-details > summary {
+    cursor: pointer;
+    font-size: 0.78rem;
+    font-weight: 600;
+    color: #475569;
+    user-select: none;
+    list-style-position: inside;
+  }
+  .biet-when-details > summary:hover {
+    color: #0B1930;
+  }
+  html[data-theme="dark"] .biet-when-details > summary {
+    color: #94A3B8;
   }
 </style>
 </body>
