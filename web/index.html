@@ -7679,6 +7679,20 @@
             return { ok: false };
           }
         },
+        async signItemPhotoUrl(rawPath) {
+          const s = String(rawPath || '').trim();
+          if (!s) return '';
+          if (s.startsWith('data:') || s.startsWith('http://') || s.startsWith('https://')) return s;
+          const c = client();
+          if (!c) return '';
+          try {
+            const objPath = s.replace(/^item-photos\//, '');
+            const { data, error } = await c.storage.from('item-photos').createSignedUrl(objPath, 3600);
+            return (!error && data && data.signedUrl) ? data.signedUrl : '';
+          } catch (_e) {
+            return '';
+          }
+        },
         async invokeEdgeFunction(fnName, payload) {
           const c = client();
           if (!c) return { ok: false, mode: 'demo', reason: 'Edge Functions require Live Supabase mode.' };
@@ -8365,6 +8379,10 @@
           manPhotoError: null,
           loginActivityFilter: 'ALL',
           loginActivityQuery: '',
+          loginEmailDrawerOpen: false,
+          showDropoffPhotos: false,
+          dropoffPhotoModalItemId: null,
+          signedPhotoCache: {},
           pushEnabled: false,
           pushChecked: false,
           pushBusy: false,
@@ -9966,6 +9984,44 @@
         `;
       }
 
+      function getDropoffPhotoRaw(it) {
+        return String((it && (it.photoUrl || it.photoDataUrl)) || '').trim();
+      }
+
+      function getDropoffPhotoUrl(it) {
+        const raw = getDropoffPhotoRaw(it);
+        if (!raw) return '';
+        if (raw.startsWith('data:') || raw.startsWith('http://') || raw.startsWith('https://')) return raw;
+        return (STATE.signedPhotoCache && STATE.signedPhotoCache[raw]) || '';
+      }
+
+      const _signingPhotoPaths = new Set();
+      function ensureSignedDropoffPhotos(items) {
+        if (!window.BIET_DATA_LAYER || !window.BIET_DATA_LAYER.isLive() || typeof window.BIET_DATA_LAYER.signItemPhotoUrl !== 'function') return;
+        const needed = [];
+        (items || []).forEach((it) => {
+          const raw = getDropoffPhotoRaw(it);
+          if (raw && !raw.startsWith('data:') && !raw.startsWith('http://') && !raw.startsWith('https://') && !(STATE.signedPhotoCache && STATE.signedPhotoCache[raw]) && !_signingPhotoPaths.has(raw)) {
+            _signingPhotoPaths.add(raw);
+            needed.push(raw);
+          }
+        });
+        if (needed.length === 0) return;
+        Promise.all(needed.map(async (raw) => {
+          const signed = await window.BIET_DATA_LAYER.signItemPhotoUrl(raw);
+          if (signed) {
+            if (!STATE.signedPhotoCache) STATE.signedPhotoCache = {};
+            STATE.signedPhotoCache[raw] = signed;
+          }
+          _signingPhotoPaths.delete(raw);
+        })).then(() => {
+          if (STATE.route === '/admin/found-reports' && (STATE.showDropoffPhotos || STATE.dropoffPhotoModalItemId)) {
+            render();
+            if (STATE.dropoffPhotoModalItemId) renderModals();
+          }
+        });
+      }
+
       function renderLoginPage(errorMsg) {
         const demoAllowed = isDemoModeAllowed();
         const quickAccounts = demoAllowed ? [
@@ -9973,189 +10029,157 @@
           { role: 'ADMIN', name: 'Sai Vishal', id: 'BIET-ADM-001', userId: 'u-adm-1' },
         ] : [];
         const isReg = STATE.loginMode === 'register';
+        const drawerOpen = Boolean(STATE.loginEmailDrawerOpen || errorMsg || isReg);
 
         return `
-          <div class="gl-login-root" data-hero-variant="sign-in-10k">
-            <a href="#main-content" class="skip-link">Skip to sign-in form</a>
+          <div class="biet-clean-login-root" data-hero-variant="clean-institutional">
+            <a href="#main-content" class="skip-link">Skip to sign-in</a>
 
-            <!-- Top Bar: Corner-Pinned Specs + Single Floating Frosted-Glass Dock -->
-            <header class="hero-10k-topbar" role="banner">
-              <div class="hero-corner-spec">BIET DAVANGERE · ESTD. 1979</div>
-
-              <nav class="as-frosted-dock" aria-label="Portal Utility Dock">
-                <div style="display:inline-flex;align-items:center;gap:7px;padding:0 6px 0 4px;">
-                  <img src="${BIET_CREST_URI}" alt="BIET Crest" style="width:28px;height:28px;object-fit:contain;" />
-                  <span style="font-size:0.75rem;font-weight:700;color:var(--text-primary);">Campus Connect</span>
-                </div>
-                ${demoAllowed ? `
-                  <div class="demo-dd-wrap">
-                    <button type="button" id="demo-account-select" class="demo-dd-trigger" data-action="toggle-demo-menu" aria-expanded="${STATE.demoMenuOpen ? 'true' : 'false'}" aria-haspopup="listbox">
-                      <span style="color:#855200;display:inline-flex;">${ic('users', 13)}</span>
-                      <span>Demo Accounts (2)</span>
-                      <span style="opacity:0.8;font-size:0.65rem;">${STATE.demoMenuOpen ? '▲' : '▼'}</span>
-                    </button>
-                    ${STATE.demoMenuOpen ? `
-                      <div class="demo-dd-menu" role="listbox" aria-label="Demo Accounts">
-                        <div class="demo-dd-header">2 Local Demo Accounts · Preview Only (no passwords stored)</div>
-                        ${quickAccounts.map((acc) => `
-                          <button type="button" class="demo-dd-item" role="option" data-demo-launch="${esc(acc.userId)}">
-                            <div style="min-width:0;">
-                              <div class="demo-dd-name">${esc(acc.name)}</div>
-                              <div class="demo-dd-id">${esc(acc.id)}</div>
-                            </div>
-                            <span class="demo-dd-role">${esc(acc.role === 'TEACHING STAFF' ? 'Teacher' : acc.role === 'NON-TEACHING STAFF' ? 'Staff' : acc.role === 'ADMIN' ? 'Admin' : acc.role === 'SYSTEM OWNER' ? 'Owner' : 'Student')}</span>
-                          </button>
-                        `).join('')}
-                      </div>
-                    ` : ''}
-                  </div>
-                ` : ''}
-                ${renderCrystalThemeOrb(38)}
-                ${demoAllowed ? `
-                  <button type="button" class="btn btn-sm btn-outline" data-action="reset-demo" style="min-height:30px;border-radius:999px;padding:4px 11px;font-size:0.72rem;">
-                    ${ic('refresh', 12)} Reset
+            ${demoAllowed ? `
+              <div class="biet-clean-demo-float">
+                <div class="demo-dd-wrap">
+                  <button type="button" id="demo-account-select" class="demo-dd-trigger" data-action="toggle-demo-menu" aria-expanded="${STATE.demoMenuOpen ? 'true' : 'false'}" aria-haspopup="listbox">
+                    <span style="color:#855200;display:inline-flex;">${ic('users', 13)}</span>
+                    <span>Demo Accounts (2)</span>
+                    <span style="opacity:0.8;font-size:0.65rem;">${STATE.demoMenuOpen ? '▲' : '▼'}</span>
                   </button>
-                ` : ''}
-              </nav>
-
-              
-            </header>
-
-            <!-- Center Stage: Clean Centered Authentication Card -->
-            <main id="main-content" tabindex="-1" class="hero-10k-center" style="margin:auto;">
-              <section class="hero-10k-preview" style="margin-top:0;" aria-label="Campus Portal Authentication">
-                <!-- BIET Institutional Crest & Title -->
-                <div style="display:flex;align-items:center;gap:12px;margin-bottom:16px;padding-bottom:14px;border-bottom:1px solid var(--border);">
-                  <div style="width:52px;height:52px;display:flex;align-items:center;justify-content:center;flex-shrink:0;">
-                    <img src="${BIET_CREST_URI}" alt="BIET Official Crest" style="width:100%;height:100%;object-fit:contain;" />
-                  </div>
-                  <div>
-                    <span class="eyebrow-tag" style="color:var(--gold-600);">BIET Davangere · Campus Connect</span>
-                    <div class="login-brand-title" style="font-size:0.96rem;font-weight:800;color:var(--text-primary);margin-top:2px;line-height:1.2;">Official Lost &amp; Found Portal</div>
-                  </div>
-                </div>
-
-                <!-- SmoothUI Mode Switcher Pill -->
-                <div style="display:grid;grid-template-columns:1fr 1fr;gap:4px;background:var(--bg-subtle);border:1px solid var(--border);padding:4px;border-radius:999px;margin-bottom:16px;" role="tablist" aria-label="Authentication Mode">
-                  <button type="button" class="auth-mode-tab ${!isReg ? 'active' : ''}" role="tab" aria-selected="${!isReg ? 'true' : 'false'}" data-auth-mode="login" style="height:36px;border-radius:999px;font-size:0.8rem;font-weight:700;${!isReg ? 'background:#141821;color:#F5B800;' : 'background:transparent;color:var(--text-secondary);'}">Sign In</button>
-                  <button type="button" class="auth-mode-tab ${isReg ? 'active' : ''}" role="tab" aria-selected="${isReg ? 'true' : 'false'}" data-auth-mode="register" style="height:36px;border-radius:999px;font-size:0.8rem;font-weight:700;${isReg ? 'background:#141821;color:#F5B800;' : 'background:transparent;color:var(--text-secondary);'}">Create Account</button>
-                </div>
-
-                ${errorMsg ? `<div role="alert" style="background:var(--danger-50);border:1px solid var(--danger-200);color:var(--danger-700);padding:10px 14px;border-radius:12px;font-size:0.78rem;font-weight:600;margin-bottom:14px;">${esc(errorMsg)}</div>` : ''}
-
-                ${!isReg ? `
-                  <form id="login-form" class="stack-md" novalidate>
-                    <div class="field">
-                      <label class="label" for="login-id" style="color:var(--text-primary);font-weight:700;font-size:0.78rem;">BIET Institutional ID or Email</label>
-                      <div id="gl-id-box" class="gl-float-box" style="background:var(--input-bg);border:1px solid var(--border-strong);border-radius:14px;height:48px;padding:0 14px;display:flex;align-items:center;gap:10px;">
-                        <span style="color:var(--text-muted);display:inline-flex;">${ic('user', 16)}</span>
-                        <input id="login-id" type="text" autocomplete="username" required placeholder="Email (@gmail.com / @bietdvg.edu) or ID" style="border:none;background:transparent;outline:none;width:100%;font-size:0.86rem;font-weight:600;color:var(--text-primary);" />
-                      </div>
-                    </div>
-
-                    <div class="field">
-                      <label class="label" for="login-pass" style="color:var(--text-primary);font-weight:700;font-size:0.78rem;">Password</label>
-                      <div id="gl-pw-box" class="gl-float-box" style="background:var(--input-bg);border:1px solid var(--border-strong);border-radius:14px;height:48px;padding:0 8px 0 14px;display:flex;align-items:center;gap:10px;">
-                        <span style="color:var(--text-muted);display:inline-flex;">${ic('lock', 16)}</span>
-                        <input id="login-pass" type="password" autocomplete="current-password" required placeholder="Enter your password" style="border:none;background:transparent;outline:none;width:100%;font-size:0.86rem;font-weight:600;color:var(--text-primary);" />
-                        <button type="button" data-action="toggle-login-pw" aria-label="Show password" style="width:32px;height:32px;border-radius:999px;border:1px solid var(--border);background:var(--bg-subtle);color:var(--text-secondary);display:inline-flex;align-items:center;justify-content:center;flex-shrink:0;">
-                          <svg id="gl-eye-svg" class="ic" width="15" height="15" viewBox="0 0 24 24" aria-hidden="true">
-                            <path d="M2 12s3-7 10-7 10 7 10 7-3 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/>
-                          </svg>
+                  ${STATE.demoMenuOpen ? `
+                    <div class="demo-dd-menu" role="listbox" aria-label="Demo Accounts">
+                      <div class="demo-dd-header">2 Local Demo Accounts · Preview Only (no passwords stored)</div>
+                      ${quickAccounts.map((acc) => `
+                        <button type="button" class="demo-dd-item" role="option" data-demo-launch="${esc(acc.userId)}">
+                          <div style="min-width:0;">
+                            <div class="demo-dd-name">${esc(acc.name)}</div>
+                            <div class="demo-dd-id">${esc(acc.id)}</div>
+                          </div>
+                          <span class="demo-dd-role">${esc(acc.role === 'ADMIN' ? 'Admin' : 'Student')}</span>
                         </button>
-                      </div>
+                      `).join('')}
                     </div>
-
-                    <button type="submit" id="gl-submit-btn" class="btn" style="margin-top:6px;width:100%;height:48px;border-radius:999px;background:#F5B800;color:#141821;font-size:0.9rem;font-weight:800;box-shadow:0 8px 20px rgba(245,184,0,0.32);">
-                      <span>Sign In to BIET Portal</span>
-                      ${ic('arrowRight', 17)}
-                    </button>
-                  </form>
-
-                  <div style="display:flex;align-items:center;gap:10px;margin:12px 0;">
-                    <div style="flex:1;height:1px;background:var(--border);"></div>
-                    <span class="xsmall muted" style="font-weight:600;">OR</span>
-                    <div style="flex:1;height:1px;background:var(--border);"></div>
-                  </div>
-
-                  <button type="button" data-action="google-signin" class="btn btn-outline gl-google-btn" style="width:100%;height:44px;border-radius:999px;background:var(--surface);color:var(--text-primary);font-weight:700;font-size:0.84rem;justify-content:center;gap:9px;border:1px solid var(--border-strong);">
-                    <svg width="18" height="18" viewBox="0 0 48 48" aria-hidden="true"><path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"/><path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z"/><path fill="#FBBC05" d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z"/><path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"/></svg>
-                    <span>Continue with Google</span>
-                  </button>
-                  <p class="xsmall muted" style="text-align:center;margin:8px 0 0;line-height:1.4;">By continuing, you agree to our <a href="/terms" data-nav="/terms" style="color:inherit;text-decoration:underline;">Terms of Service</a> and <a href="/privacy" data-nav="/privacy" style="color:inherit;text-decoration:underline;">Privacy Policy</a>.</p>
-
-
-
-                  <div style="margin-top:14px;background:#141821;border:1px solid rgba(255,255,255,0.12);border-radius:16px;padding:13px 15px;color:#FBFBF9;display:flex;align-items:center;justify-content:space-between;gap:12px;">
-                    <div>
-                      <div style="font-size:0.78rem;font-weight:700;color:#F5B800;">In-Person ID Handover Workflow</div>
-                      <div style="font-size:0.7rem;color:#CBD5E1;margin-top:2px;">Sign in with your institutional account to report, track, or claim items. Final handover requires physical ID verification at BIET Admin Desk.</div>
-                    </div>
-                    <div style="width:38px;height:38px;border-radius:11px;background:rgba(245,184,0,0.18);color:#F5B800;display:flex;align-items:center;justify-content:center;flex-shrink:0;">
-                      ${ic('shieldCheck', 19)}
-                    </div>
-                  </div>
-                ` : (getPilotMetrics().inviteOnlyOnboarding || getPilotMetrics().remainingCapacity <= 0) ? `
-                  <div class="card-subtle stack-sm" style="padding:16px;border-radius:14px;border:1px solid var(--border-strong);">
-                    <div class="row" style="gap:8px;align-items:center;">
-                      <span style="color:var(--warning-700);display:inline-flex;">${ic('shieldCheck', 18)}</span>
-                      <strong class="small">${getPilotMetrics().remainingCapacity <= 0 ? 'Campus Capacity Reached' : 'Student Onboarding via Google'}</strong>
-                    </div>
-                    <p class="xsmall muted" style="line-height:1.5;">
-                      ${getPilotMetrics().remainingCapacity <= 0
-                        ? ('All ' + getPilotMetrics().maxCampus + ' campus seats are currently assigned. Contact the BIET Admin Office or System Owner to expand capacity.')
-                        : 'New students can simply go back and tap <strong>Continue with Google</strong> using a verified <strong>@gmail.com</strong> or <strong>@bietdvg.edu</strong> account — your <strong>STUDENT</strong> profile is created and activated automatically. Staff and Admin accounts are invited by the System Owner.'}
-                    </p>
-                    <button type="button" class="btn btn-outline btn-sm" data-auth-mode="login" style="align-self:flex-start;">Back to Sign In</button>
-                  </div>
-                ` : `
-                  <form id="register-student-form" class="stack-sm">
-                    <div class="field">
-                      <label class="label" for="reg-id" style="font-size:0.76rem;">BIET Student USN *</label>
-                      <input id="reg-id" class="input mono" style="border-radius:12px;" required minlength="4" placeholder="e.g. 4BD23CS088" />
-                    </div>
-                    <div class="field">
-                      <label class="label" for="reg-name" style="font-size:0.76rem;">Full Name *</label>
-                      <input id="reg-name" class="input" style="border-radius:12px;" required minlength="3" placeholder="e.g. Priya Sharma" />
-                    </div>
-                    <div class="field">
-                      <label class="label" for="reg-email" style="font-size:0.76rem;">Institutional Email *</label>
-                      <input id="reg-email" class="input" style="border-radius:12px;" type="email" required placeholder="name@gmail.com or @bietdvg.edu" />
-                    </div>
-                    <div class="grid-2" style="gap:10px;">
-                      <div class="field">
-                        <label class="label" for="reg-dept" style="font-size:0.76rem;">Department *</label>
-                        <input id="reg-dept" class="input" style="border-radius:12px;" required placeholder="CSE / ISE" />
-                      </div>
-                      <div class="field">
-                        <label class="label" for="reg-phone" style="font-size:0.76rem;">Phone *</label>
-                        <input id="reg-phone" class="input" style="border-radius:12px;" required placeholder="+91-98..." />
-                      </div>
-                    </div>
-                    <div class="field">
-                      <label class="label" for="reg-pass" style="font-size:0.76rem;">Password (min 8 chars) *</label>
-                      <input id="reg-pass" class="input" style="border-radius:12px;" type="password" required minlength="8" placeholder="Create password" />
-                    </div>
-                    <button type="submit" class="btn" style="margin-top:6px;width:100%;height:48px;border-radius:999px;background:#F5B800;color:#141821;font-size:0.9rem;font-weight:800;">Create Student Account</button>
-                  </form>
-                `}
-              </section>
-            </main>
-
-            <!-- Bottom Corner-Pinned Telemetry -->
-            <footer class="hero-10k-topbar" style="z-index:5;">
-              <div class="hero-corner-spec">${demoAllowed ? 'MODE // LOCAL DEMO PREVIEW' : 'MODE // LIVE CAMPUS PORTAL'}</div>
-              <div class="xsmall muted mono tabular-nums" style="margin:0 auto;display:flex;flex-wrap:wrap;justify-content:center;gap:6px;align-items:center;">
-                <span>BIET Campus Connect</span>
-                <span aria-hidden="true">·</span>
-                <a href="/privacy" data-nav="/privacy" style="color:inherit;text-decoration:underline;">Privacy Policy</a>
-                <span aria-hidden="true">·</span>
-                <a href="/terms" data-nav="/terms" style="color:inherit;text-decoration:underline;">Terms</a>
-                <span aria-hidden="true">·</span>
-                <a href="/delete-account" data-nav="/delete-account" style="color:inherit;text-decoration:underline;">Delete Account</a>
+                  ` : ''}
+                </div>
+                <button type="button" class="btn btn-sm btn-outline" data-action="reset-demo" style="min-height:30px;border-radius:999px;padding:4px 10px;font-size:0.72rem;">${ic('refresh', 12)} Reset</button>
               </div>
-              <div class="hero-corner-spec">BIET DAVANGERE</div>
-            </footer>
+            ` : ''}
+
+            <button type="button" class="biet-clean-theme-btn" data-action="toggle-theme" aria-label="Toggle light or dark mode" title="Toggle light / dark mode">
+              ${STATE.theme === 'dark' ? ic('sun', 17) : ic('moon', 17)}
+            </button>
+
+            <main id="main-content" tabindex="-1" class="biet-clean-login-col">
+              <div class="biet-clean-header">
+                <div class="biet-clean-emblem" aria-hidden="true">
+                  <svg width="34" height="34" viewBox="0 0 36 36" fill="none" xmlns="http://www.w3.org/2000/svg">
+                    <circle cx="15.5" cy="15.5" r="9.5" stroke="#FFFFFF" stroke-width="2.4"/>
+                    <line x1="22.6" y1="22.6" x2="30.5" y2="30.5" stroke="#FFFFFF" stroke-width="2.8" stroke-linecap="round"/>
+                    <circle cx="13.5" cy="15.5" r="2.7" stroke="#E5AE2B" stroke-width="2.1"/>
+                    <path d="M16.2 15.5H21.2M19.3 15.5V18" stroke="#E5AE2B" stroke-width="2.1" stroke-linecap="round"/>
+                  </svg>
+                </div>
+                <h1 class="biet-clean-title">BIET Lost &amp; Found</h1>
+                <p class="biet-clean-subtitle">Official campus portal · Davanagere</p>
+              </div>
+
+              ${errorMsg ? `<div role="alert" class="biet-clean-error">${esc(errorMsg)}</div>` : ''}
+
+              <button type="button" data-action="google-signin" class="biet-clean-google-btn">
+                <svg width="19" height="19" viewBox="0 0 48 48" aria-hidden="true"><path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"/><path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z"/><path fill="#FBBC05" d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z"/><path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"/></svg>
+                <span>Continue with Google</span>
+              </button>
+              <p class="biet-clean-caption">Verified campus accounts · Takes 5 seconds</p>
+
+              <div class="biet-clean-drawer-toggle-wrap">
+                <button type="button" class="biet-clean-drawer-toggle" data-action="toggle-login-email-drawer" aria-expanded="${drawerOpen ? 'true' : 'false'}" aria-controls="biet-email-drawer">
+                  <span>Use Email / Admin ID</span>
+                  <svg class="biet-clean-chev ${drawerOpen ? 'open' : ''}" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>
+                </button>
+              </div>
+
+              <div id="biet-email-drawer" class="biet-clean-drawer ${drawerOpen ? 'open' : ''}">
+                <div class="biet-clean-drawer-inner">
+                  <div class="biet-clean-tabs" role="tablist" aria-label="Authentication Mode">
+                    <button type="button" class="biet-clean-tab ${!isReg ? 'active' : ''}" role="tab" aria-selected="${!isReg ? 'true' : 'false'}" data-auth-mode="login">Sign In</button>
+                    <button type="button" class="biet-clean-tab ${isReg ? 'active' : ''}" role="tab" aria-selected="${isReg ? 'true' : 'false'}" data-auth-mode="register">Create Account</button>
+                  </div>
+
+                  ${!isReg ? `
+                    <form id="login-form" class="biet-clean-form" novalidate>
+                      <div class="field">
+                        <label class="label biet-clean-label" for="login-id">Email or BIET ID</label>
+                        <div id="gl-id-box" class="biet-clean-input-wrap">
+                          <input id="login-id" type="text" autocomplete="username" required placeholder="name@gmail.com or BIET ID" />
+                        </div>
+                      </div>
+
+                      <div class="field">
+                        <label class="label biet-clean-label" for="login-pass">Password</label>
+                        <div id="gl-pw-box" class="biet-clean-input-wrap">
+                          <input id="login-pass" type="password" autocomplete="current-password" required placeholder="Enter your password" />
+                          <button type="button" class="biet-clean-eye-btn" data-action="toggle-login-pw" aria-label="Show password">
+                            <svg id="gl-eye-svg" class="ic" width="17" height="17" viewBox="0 0 24 24" aria-hidden="true">
+                              <path d="M2 12s3-7 10-7 10 7 10 7-3 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/>
+                            </svg>
+                          </button>
+                        </div>
+                      </div>
+
+                      <button type="submit" id="gl-submit-btn" class="biet-clean-submit-btn">Sign In</button>
+                    </form>
+                  ` : (getPilotMetrics().inviteOnlyOnboarding || getPilotMetrics().remainingCapacity <= 0) ? `
+                    <div class="biet-clean-info-note">
+                      <strong>${getPilotMetrics().remainingCapacity <= 0 ? 'Campus Capacity Reached' : 'Student Onboarding via Google'}</strong>
+                      <p>
+                        ${getPilotMetrics().remainingCapacity <= 0
+                          ? ('All ' + getPilotMetrics().maxCampus + ' campus seats are currently assigned. Contact the BIET Admin Office or System Owner to expand capacity.')
+                          : 'New students can simply tap <strong>Continue with Google</strong> above using a verified <strong>@gmail.com</strong> or <strong>@bietdvg.edu</strong> account — your <strong>STUDENT</strong> profile is created and activated automatically. Staff and Admin accounts are invited by the System Owner.'}
+                      </p>
+                      <button type="button" class="btn btn-outline btn-sm" data-auth-mode="login" style="align-self:flex-start;">Back to Sign In</button>
+                    </div>
+                  ` : `
+                    <form id="register-student-form" class="biet-clean-form">
+                      <div class="field">
+                        <label class="label biet-clean-label" for="reg-id">BIET Student USN *</label>
+                        <input id="reg-id" class="input mono" required minlength="4" placeholder="e.g. 4BD23CS088" />
+                      </div>
+                      <div class="field">
+                        <label class="label biet-clean-label" for="reg-name">Full Name *</label>
+                        <input id="reg-name" class="input" required minlength="3" placeholder="e.g. Priya Sharma" />
+                      </div>
+                      <div class="field">
+                        <label class="label biet-clean-label" for="reg-email">Institutional Email *</label>
+                        <input id="reg-email" class="input" type="email" required placeholder="name@gmail.com or @bietdvg.edu" />
+                      </div>
+                      <div class="grid-2" style="gap:10px;">
+                        <div class="field">
+                          <label class="label biet-clean-label" for="reg-dept">Department *</label>
+                          <input id="reg-dept" class="input" required placeholder="CSE / ISE" />
+                        </div>
+                        <div class="field">
+                          <label class="label biet-clean-label" for="reg-phone">Phone *</label>
+                          <input id="reg-phone" class="input" required placeholder="+91-98..." />
+                        </div>
+                      </div>
+                      <div class="field">
+                        <label class="label biet-clean-label" for="reg-pass">Password (min 8 chars) *</label>
+                        <input id="reg-pass" class="input" type="password" required minlength="8" placeholder="Create password" />
+                      </div>
+                      <button type="submit" class="biet-clean-submit-btn">Create Student Account</button>
+                    </form>
+                  `}
+                </div>
+              </div>
+
+              <footer class="biet-clean-footer">
+                <p>In-person ID verification required for handover.</p>
+                <nav class="biet-clean-footer-links" aria-label="Legal Links">
+                  <a href="/privacy" data-nav="/privacy">Privacy</a>
+                  <span aria-hidden="true">·</span>
+                  <a href="/terms" data-nav="/terms">Terms</a>
+                  <span aria-hidden="true">·</span>
+                  <a href="/delete-account" data-nav="/delete-account">Delete Account</a>
+                </nav>
+              </footer>
+            </main>
           </div>
         `;
       }
@@ -12246,35 +12270,53 @@
 
       function renderAdminFoundReportsPage() {
         const f = STATE.adminFoundFilter;
+        const showPhotos = Boolean(STATE.showDropoffPhotos);
         const rows = STATE.foundItems.filter((it) => !f || it.custodyStatus === f);
+        if (showPhotos) ensureSignedDropoffPhotos(rows);
 
         return `
           <div class="stack-lg">
-            <div class="page-header">
+            <div class="page-header" style="flex-wrap:wrap;gap:12px;">
               <div>
                 <h1 class="page-title">Pending Drop-Offs</h1>
                 <p class="page-sub">Verify items physically dropped at BIET Admin Office, assign a physical inventory tag, storage shelf, and private verification clues.</p>
               </div>
-              <select id="admin-found-filter" class="select" style="width:auto;min-width:230px;" aria-label="Filter found queue">
-                <option value="AWAITING_DEPOSIT" ${f === 'AWAITING_DEPOSIT' ? 'selected' : ''}>Awaiting Physical Deposit</option>
-                <option value="RECEIVED_BY_ADMIN" ${f === 'RECEIVED_BY_ADMIN' ? 'selected' : ''}>Already Received by Admin</option>
-                <option value="" ${f === '' ? 'selected' : ''}>All Online Found Reports</option>
-              </select>
+              <div class="row" style="gap:8px;flex-wrap:wrap;align-items:center;">
+                <button type="button" class="btn btn-sm ${showPhotos ? 'btn-navy' : 'btn-outline'}" data-action="toggle-dropoff-photos" aria-pressed="${showPhotos ? 'true' : 'false'}" style="border-radius:999px;white-space:nowrap;">
+                  ${ic('camera', 14)} Show Photos${showPhotos ? ': ON' : ''}
+                </button>
+                <select id="admin-found-filter" class="select" style="width:auto;min-width:210px;max-width:100%;" aria-label="Filter found queue">
+                  <option value="AWAITING_DEPOSIT" ${f === 'AWAITING_DEPOSIT' ? 'selected' : ''}>Awaiting Physical Deposit</option>
+                  <option value="RECEIVED_BY_ADMIN" ${f === 'RECEIVED_BY_ADMIN' ? 'selected' : ''}>Already Received by Admin</option>
+                  <option value="" ${f === '' ? 'selected' : ''}>All Online Found Reports</option>
+                </select>
+              </div>
             </div>
 
             ${rows.length === 0 ? `<div class="empty-state"><div class="empty-state-ic">${ic('inbox', 20)}</div><p>No found reports in this filter state.</p></div>` : `
               <div class="mobile-only-cards">
                 ${rows.map((r) => {
                   const finder = STATE.users.find((u) => u.id === r.finderId);
+                  const rawPhoto = getDropoffPhotoRaw(r);
+                  const photo = getDropoffPhotoUrl(r);
                   return `
                     <article class="card stack-sm">
                       <div class="card-header-flex">
                         <div style="min-width:0;flex:1;">
-                          <div class="row" style="gap:6px;">
-                            <span class="code-chip">${esc(r.foundReportRef)}</span>
-                            ${r.physicalItemId ? `<span class="code-chip">${esc(r.physicalItemId)}</span>` : ''}
+                          <div class="row" style="gap:6px;flex-wrap:wrap;">
+                            <span class="code-chip">${esc(r.foundReportRef || r.physicalItemId || 'WALK-IN')}</span>
+                            ${r.physicalItemId && r.foundReportRef ? `<span class="code-chip">${esc(r.physicalItemId)}</span>` : ''}
                           </div>
-                          <h3 class="break-words" style="font-weight:700;margin-top:6px;">${esc(r.itemName)}</h3>
+                          <div class="row" style="gap:10px;margin-top:8px;align-items:center;flex-wrap:wrap;">
+                            ${showPhotos && photo ? `<img src="${esc(photo)}" alt="${esc(r.itemName)}" data-open-dropoff-photo="${esc(r.id)}" role="button" tabindex="0" style="width:56px;height:56px;border-radius:10px;object-fit:cover;border:1px solid var(--border);cursor:pointer;flex-shrink:0;" />` : ''}
+                            <div style="min-width:0;flex:1;">
+                              <h3 class="break-words" style="font-weight:700;margin:0;">${esc(r.itemName)}</h3>
+                              ${!showPhotos ? (rawPhoto
+                                ? `<button type="button" class="btn btn-sm btn-outline" data-open-dropoff-photo="${esc(r.id)}" style="margin-top:5px;padding:3px 9px;font-size:0.74rem;border-radius:999px;">${ic('camera', 12)} View Photo</button>`
+                                : `<span class="badge b-slate no-dot" style="margin-top:5px;">No photo</span>`)
+                              : (!rawPhoto ? `<span class="badge b-slate no-dot" style="margin-top:4px;">No photo</span>` : (!photo ? `<span class="xsmall muted">Loading photo...</span>` : ''))}
+                            </div>
+                          </div>
                         </div>
                         ${renderBadge(CUSTODY_BADGE, r.custodyStatus)}
                       </div>
@@ -12283,7 +12325,7 @@
                         <div class="meta-row">${ic('phone', 13)} <span class="mono">${esc((finder && finder.phone) || r.depositorContact || 'Not on file')}</span></div>
                         <div class="meta-row">${ic('mapPin', 13)} <span>${esc(getLocName(r.foundLocationId))} · ${fmtDate(r.foundAt)}</span></div>
                       </div>
-                      <div class="row" style="gap:6px;">
+                      <div class="row" style="gap:6px;flex-wrap:wrap;">
                         ${r.custodyStatus === 'AWAITING_DEPOSIT' ? `
                           <button type="button" class="btn btn-sm btn-amber" data-open-deposit="${esc(r.id)}">Confirm Receipt</button>
                           <button type="button" class="btn btn-sm btn-danger-outline" data-cancel-deposit="${esc(r.id)}">Cancel (Not Deposited)</button>
@@ -12307,15 +12349,28 @@
                   <tbody>
                     ${rows.map((r) => {
                       const finder = STATE.users.find((u) => u.id === r.finderId);
+                      const rawPhoto = getDropoffPhotoRaw(r);
+                      const photo = getDropoffPhotoUrl(r);
                       return `
                         <tr>
                           <td>
-                            <div class="code-chip">${esc(r.foundReportRef)}</div>
-                            ${r.physicalItemId ? `<div class="mono xsmall muted" style="margin-top:4px;">${esc(r.physicalItemId)}</div>` : ''}
+                            <div class="code-chip">${esc(r.foundReportRef || r.physicalItemId || 'WALK-IN')}</div>
+                            ${r.physicalItemId && r.foundReportRef ? `<div class="mono xsmall muted" style="margin-top:4px;">${esc(r.physicalItemId)}</div>` : ''}
                           </td>
                           <td>
-                            <strong>${esc(r.itemName)}</strong>
-                            <div class="xsmall muted">${esc(getCatName(r.categoryId))}</div>
+                            <div class="row-nowrap" style="gap:10px;align-items:center;">
+                              ${showPhotos && photo ? `<img src="${esc(photo)}" alt="${esc(r.itemName)}" data-open-dropoff-photo="${esc(r.id)}" role="button" tabindex="0" style="width:56px;height:56px;border-radius:10px;object-fit:cover;border:1px solid var(--border);cursor:pointer;flex-shrink:0;" />` : ''}
+                              <div style="min-width:0;">
+                                <div class="row" style="gap:8px;align-items:center;flex-wrap:wrap;">
+                                  <strong>${esc(r.itemName)}</strong>
+                                  ${!showPhotos ? (rawPhoto
+                                    ? `<button type="button" class="btn btn-sm btn-outline" data-open-dropoff-photo="${esc(r.id)}" style="padding:2px 8px;font-size:0.72rem;border-radius:999px;">${ic('camera', 12)} View Photo</button>`
+                                    : `<span class="badge b-slate no-dot" style="font-size:0.68rem;">No photo</span>`)
+                                  : (!rawPhoto ? `<span class="badge b-slate no-dot" style="font-size:0.68rem;">No photo</span>` : (!photo ? `<span class="xsmall muted">Loading...</span>` : ''))}
+                                </div>
+                                <div class="xsmall muted" style="margin-top:2px;">${esc(getCatName(r.categoryId))}</div>
+                              </div>
+                            </div>
                           </td>
                           <td>
                             <div>${esc(finder ? finder.fullName + ' (' + finder.institutionalId + ')' : (r.depositorName || 'N/A'))}</div>
@@ -14032,6 +14087,40 @@
           `;
         }
 
+        if (STATE.dropoffPhotoModalItemId && isAdminUser(u)) {
+          const it = STATE.foundItems.find((x) => x.id === STATE.dropoffPhotoModalItemId);
+          const photo = it ? getDropoffPhotoUrl(it) : '';
+          if (it) {
+            if (!photo && getDropoffPhotoRaw(it)) ensureSignedDropoffPhotos([it]);
+            html = `
+              <div class="modal-backdrop" role="presentation">
+                <div class="modal-card stack-md" role="dialog" aria-modal="true" aria-labelledby="dropoff-photo-title" tabindex="-1" style="max-width:640px;" onclick="event.stopPropagation()">
+                  <div class="modal-header" style="align-items:flex-start;gap:10px;">
+                    <div style="min-width:0;">
+                      <div class="row" style="gap:6px;flex-wrap:wrap;">
+                        <span class="code-chip">${esc(it.foundReportRef || it.physicalItemId || 'WALK-IN')}</span>
+                        ${it.physicalItemId && it.foundReportRef ? `<span class="code-chip">${esc(it.physicalItemId)}</span>` : ''}
+                      </div>
+                      <h2 id="dropoff-photo-title" class="section-title" style="margin-top:6px;">${esc(it.itemName)}</h2>
+                    </div>
+                    <button type="button" class="modal-close" data-action="close-modal" aria-label="Close photo preview">${ic('x', 16)}</button>
+                  </div>
+                  <div style="background:#0F172A;border-radius:12px;overflow:hidden;display:flex;align-items:center;justify-content:center;min-height:180px;">
+                    ${photo
+                      ? `<img src="${esc(photo)}" alt="${esc(it.itemName)}" style="max-height:60vh;width:100%;object-fit:contain;display:block;" />`
+                      : `<span class="small" style="color:#CBD5E1;padding:32px;">Loading secure photo...</span>`}
+                  </div>
+                  <div class="grid-3 card-subtle" style="gap:10px;">
+                    <div><div class="xsmall muted">Location</div><strong class="small">${esc(getLocName(it.foundLocationId))}</strong></div>
+                    <div><div class="xsmall muted">Date</div><strong class="small">${fmtDateOnly(it.foundAt)}</strong></div>
+                    <div><div class="xsmall muted">Time</div><strong class="small">${fmtTimeOnly(it.foundAt)}</strong></div>
+                  </div>
+                </div>
+              </div>
+            `;
+          }
+        }
+
         if (STATE.phonePromptOpen && u && !String(u.phone || '').trim()) {
           html = `
             <div class="modal-backdrop" role="presentation">
@@ -14220,6 +14309,13 @@
         if (demoLaunch) {
           e.preventDefault();
           startDemoSession(demoLaunch.getAttribute('data-demo-launch'));
+          return;
+        }
+        const openDropPhoto = e.target.closest('[data-open-dropoff-photo]');
+        if (openDropPhoto) {
+          e.preventDefault();
+          STATE.dropoffPhotoModalItemId = openDropPhoto.getAttribute('data-open-dropoff-photo');
+          renderModals();
           return;
         }
         const laFilterBtn = e.target.closest('[data-la-filter]');
@@ -14482,8 +14578,9 @@
         }
         if (e.key === 'Escape') {
           let changed = false;
-          if (STATE.activeReceiptNumber || STATE.inventoryDrawerItemId || STATE.depositModalItemId || STATE.moveStorageItemId || STATE.addClueItemId || STATE.handoverModalClaimId || STATE.activeClaimChatId || STATE.editingLostId || STATE.editingFoundId || STATE.flagModal || STATE.confirmModal || STATE.createUserModalOpen || STATE.feedbackModalOpen || STATE.cameraModalOpen || STATE.privacyModalOpen) {
+          if (STATE.activeReceiptNumber || STATE.inventoryDrawerItemId || STATE.depositModalItemId || STATE.moveStorageItemId || STATE.addClueItemId || STATE.handoverModalClaimId || STATE.activeClaimChatId || STATE.editingLostId || STATE.editingFoundId || STATE.flagModal || STATE.confirmModal || STATE.createUserModalOpen || STATE.feedbackModalOpen || STATE.cameraModalOpen || STATE.privacyModalOpen || STATE.dropoffPhotoModalItemId) {
             STATE.activeReceiptNumber = null;
+            STATE.dropoffPhotoModalItemId = null;
             STATE.inventoryDrawerItemId = null;
             STATE.depositModalItemId = null;
             STATE.moveStorageItemId = null;
@@ -14531,6 +14628,7 @@
           STATE.feedbackModalOpen = false;
           STATE.cameraModalOpen = false;
           STATE.privacyModalOpen = false;
+          STATE.dropoffPhotoModalItemId = null;
           stopFoundCameraStream();
           renderModals();
           return;
@@ -15158,6 +15256,14 @@
         else if (act === 'toggle-demo-menu') { STATE.demoMenuOpen = !STATE.demoMenuOpen; render(); }
         else if (act === 'open-feedback') { STATE.feedbackModalOpen = true; renderModals(); }
         else if (act === 'open-privacy-notice') { STATE.privacyModalOpen = true; renderModals(); }
+        else if (act === 'toggle-dropoff-photos') { STATE.showDropoffPhotos = !STATE.showDropoffPhotos; render(); }
+        else if (act === 'toggle-login-email-drawer') {
+          STATE.loginEmailDrawerOpen = !STATE.loginEmailDrawerOpen;
+          render();
+          if (STATE.loginEmailDrawerOpen) {
+            setTimeout(() => { const idEl = document.getElementById('login-id'); if (idEl) idEl.focus(); }, 180);
+          }
+        }
         else if (act === 'enable-push-alerts') { const u = currentUser(); if (u) enableBackgroundPushAlerts(u); }
         else if (act === 'disable-push-alerts') { disableBackgroundPushAlerts(); }
         else if (act === 'dismiss-push-banner') {
@@ -15324,6 +15430,7 @@
           STATE.createUserModalOpen = false;
           STATE.feedbackModalOpen = false;
           STATE.privacyModalOpen = false;
+          STATE.dropoffPhotoModalItemId = null;
           renderModals();
         }
         else if (act === 'print-receipt') {
@@ -18963,5 +19070,322 @@ html[data-theme="dark"] .admin-shell{--g:rgba(30,38,58,.55);--e:rgba(255,255,255
     }
   });
 </script>
+<style id="clean-login-style">
+  /* Clean, minimalist unboxed institutional Login Page (zero nested boxes, zero neon glow) */
+  .biet-clean-login-root {
+    min-height: 100dvh;
+    width: 100%;
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    background: #F6F7F9;
+    color: #0B1930;
+    overflow-x: hidden;
+  }
+  html[data-theme="dark"] .biet-clean-login-root {
+    background: #0B1930;
+    color: #F8FAFC;
+  }
+  .biet-clean-theme-btn {
+    position: fixed;
+    top: 18px;
+    right: 18px;
+    z-index: 30;
+    width: 38px;
+    height: 38px;
+    border-radius: 50%;
+    border: 1px solid rgba(11, 25, 48, 0.14);
+    background: #FFFFFF;
+    color: #0B1930;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    box-shadow: 0 2px 8px rgba(11, 25, 48, 0.08);
+    transition: transform 0.15s ease, background 0.15s ease;
+  }
+  .biet-clean-theme-btn:hover { transform: translateY(-1px); }
+  html[data-theme="dark"] .biet-clean-theme-btn {
+    background: #132544;
+    border-color: rgba(255, 255, 255, 0.16);
+    color: #F8FAFC;
+    box-shadow: 0 4px 14px rgba(0, 0, 0, 0.32);
+  }
+  .biet-clean-demo-float {
+    position: fixed;
+    top: 18px;
+    left: 18px;
+    z-index: 30;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .biet-clean-login-col {
+    width: 100%;
+    max-width: 400px;
+    margin: 0 auto;
+    padding: 72px 24px 36px;
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+  }
+  @media (max-width: 640px) {
+    .biet-clean-login-col {
+      max-width: 380px;
+      padding: 72px 24px 32px;
+    }
+  }
+  .biet-clean-header {
+    text-align: center;
+    margin-bottom: 32px;
+  }
+  .biet-clean-emblem {
+    width: 64px;
+    height: 64px;
+    border-radius: 18px;
+    background: #0B1930;
+    margin: 0 auto 18px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+  html[data-theme="dark"] .biet-clean-emblem {
+    background: #132544;
+    border: 1px solid rgba(255, 255, 255, 0.08);
+  }
+  .biet-clean-title {
+    margin: 0;
+    font-size: 1.55rem;
+    font-weight: 800;
+    letter-spacing: -0.025em;
+    color: #0B1930;
+  }
+  html[data-theme="dark"] .biet-clean-title { color: #F8FAFC; }
+  .biet-clean-subtitle {
+    margin: 6px 0 0;
+    font-size: 0.88rem;
+    color: #475569;
+  }
+  html[data-theme="dark"] .biet-clean-subtitle { color: #94A3B8; }
+  .biet-clean-error {
+    background: #FEF2F2;
+    border: 1px solid #FECACA;
+    color: #B91C1C;
+    padding: 10px 14px;
+    border-radius: 12px;
+    font-size: 0.8rem;
+    font-weight: 600;
+    margin-bottom: 16px;
+  }
+  html[data-theme="dark"] .biet-clean-error {
+    background: rgba(185, 28, 28, 0.16);
+    border-color: rgba(248, 113, 113, 0.35);
+    color: #FECACA;
+  }
+  .biet-clean-google-btn {
+    width: 100%;
+    height: 50px;
+    border-radius: 12px;
+    border: none;
+    background: #0B1930;
+    color: #FFFFFF;
+    font-size: 0.94rem;
+    font-weight: 700;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 10px;
+    cursor: pointer;
+    transition: opacity 0.15s ease, transform 0.15s ease;
+  }
+  .biet-clean-google-btn:hover { opacity: 0.92; transform: translateY(-1px); }
+  html[data-theme="dark"] .biet-clean-google-btn {
+    background: #FFFFFF;
+    color: #1E293B;
+  }
+  .biet-clean-caption {
+    margin: 10px 0 0;
+    text-align: center;
+    font-size: 0.78rem;
+    color: #64748B;
+  }
+  html[data-theme="dark"] .biet-clean-caption { color: #94A3B8; }
+  .biet-clean-drawer-toggle-wrap {
+    margin-top: 24px;
+    display: flex;
+    justify-content: center;
+  }
+  .biet-clean-drawer-toggle {
+    background: transparent;
+    border: none;
+    padding: 8px 12px;
+    color: #475569;
+    font-size: 0.84rem;
+    font-weight: 600;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    cursor: pointer;
+  }
+  .biet-clean-drawer-toggle:hover { color: #0B1930; }
+  html[data-theme="dark"] .biet-clean-drawer-toggle { color: #94A3B8; }
+  html[data-theme="dark"] .biet-clean-drawer-toggle:hover { color: #F8FAFC; }
+  .biet-clean-chev { transition: transform 0.22s ease; }
+  .biet-clean-chev.open { transform: rotate(180deg); }
+  .biet-clean-drawer {
+    display: grid;
+    grid-template-rows: 0fr;
+    opacity: 0;
+    transition: grid-template-rows 0.26s ease, opacity 0.22s ease, margin-top 0.22s ease;
+    margin-top: 0;
+  }
+  .biet-clean-drawer.open {
+    grid-template-rows: 1fr;
+    opacity: 1;
+    margin-top: 14px;
+  }
+  .biet-clean-drawer-inner {
+    overflow: hidden;
+    padding: 2px 2px 6px;
+  }
+  .biet-clean-tabs {
+    display: flex;
+    gap: 20px;
+    border-bottom: 1px solid rgba(11, 25, 48, 0.14);
+    margin-bottom: 18px;
+  }
+  html[data-theme="dark"] .biet-clean-tabs {
+    border-bottom-color: rgba(255, 255, 255, 0.14);
+  }
+  .biet-clean-tab {
+    background: transparent;
+    border: none;
+    border-bottom: 2px solid transparent;
+    padding: 8px 2px 10px;
+    margin-bottom: -1px;
+    font-size: 0.86rem;
+    font-weight: 700;
+    color: #64748B;
+    cursor: pointer;
+  }
+  .biet-clean-tab.active {
+    color: #0B1930;
+    border-bottom-color: #E5AE2B;
+  }
+  html[data-theme="dark"] .biet-clean-tab { color: #94A3B8; }
+  html[data-theme="dark"] .biet-clean-tab.active {
+    color: #F8FAFC;
+    border-bottom-color: #E5AE2B;
+  }
+  .biet-clean-form {
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+  }
+  .biet-clean-label {
+    font-size: 0.78rem !important;
+    font-weight: 600 !important;
+    color: #334155 !important;
+  }
+  html[data-theme="dark"] .biet-clean-label { color: #CBD5E1 !important; }
+  .biet-clean-input-wrap {
+    height: 46px;
+    border-radius: 10px;
+    border: 1px solid rgba(11, 25, 48, 0.2);
+    background: #FFFFFF;
+    padding: 0 8px 0 12px;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .biet-clean-input-wrap:focus-within {
+    border-color: #E5AE2B;
+    outline: 2px solid rgba(229, 174, 43, 0.22);
+  }
+  .biet-clean-input-wrap input {
+    width: 100%;
+    border: none;
+    background: transparent;
+    outline: none;
+    font-size: 0.88rem;
+    font-weight: 500;
+    color: #0B1930;
+  }
+  html[data-theme="dark"] .biet-clean-input-wrap {
+    background: #132544;
+    border-color: rgba(255, 255, 255, 0.16);
+  }
+  html[data-theme="dark"] .biet-clean-input-wrap input {
+    color: #F8FAFC;
+  }
+  html[data-theme="dark"] .biet-clean-input-wrap input::placeholder {
+    color: #94A3B8;
+  }
+  .biet-clean-eye-btn {
+    width: 34px;
+    height: 34px;
+    border: none;
+    background: transparent;
+    color: #64748B;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    flex-shrink: 0;
+  }
+  .biet-clean-eye-btn:hover { color: #0B1930; }
+  html[data-theme="dark"] .biet-clean-eye-btn { color: #94A3B8; }
+  html[data-theme="dark"] .biet-clean-eye-btn:hover { color: #F8FAFC; }
+  .biet-clean-submit-btn {
+    margin-top: 4px;
+    width: 100%;
+    height: 46px;
+    border: none;
+    border-radius: 10px;
+    background: #E5AE2B;
+    color: #0B1930;
+    font-size: 0.92rem;
+    font-weight: 800;
+    cursor: pointer;
+    box-shadow: none;
+    transition: opacity 0.15s ease;
+  }
+  .biet-clean-submit-btn:hover { opacity: 0.92; }
+  .biet-clean-submit-btn:disabled { opacity: 0.65; cursor: wait; }
+  .biet-clean-info-note {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    font-size: 0.82rem;
+    line-height: 1.5;
+    color: #334155;
+    padding-top: 4px;
+  }
+  html[data-theme="dark"] .biet-clean-info-note { color: #CBD5E1; }
+  .biet-clean-footer {
+    margin-top: 38px;
+    text-align: center;
+    font-size: 0.78rem;
+    color: #64748B;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  html[data-theme="dark"] .biet-clean-footer { color: #94A3B8; }
+  .biet-clean-footer p { margin: 0; }
+  .biet-clean-footer-links {
+    display: flex;
+    justify-content: center;
+    gap: 14px;
+    white-space: nowrap;
+  }
+  .biet-clean-footer-links a {
+    color: inherit;
+    text-decoration: none;
+  }
+  .biet-clean-footer-links a:hover { text-decoration: underline; }
+</style>
 </body>
 </html>
