@@ -8408,6 +8408,10 @@
           archivedFoundItems: [],
           archivedLostReports: [],
           adminInvTab: 'active',
+          showHiddenDropoffs: false,
+          showHiddenInventory: false,
+          showHiddenActivity: false,
+          deletingIds: {},
 
           reminderDispatches: [
             { id: 'rd-1', itemName: 'Kingston 64GB Metal USB Flash Drive', physicalItemId: 'BIET-PHY-2026-00004', reminderName: '30-Day Admin Escalation Notice', daysUnclaimed: 34, dispatchedAt: daysAgo(4), notes: 'Flagged for manual Admin review; zero items auto-disposed.' },
@@ -8447,6 +8451,10 @@
         STATE.archivedFoundItems = [];
         STATE.archivedLostReports = [];
         STATE.adminInvTab = 'active';
+        STATE.showHiddenDropoffs = false;
+        STATE.showHiddenInventory = false;
+        STATE.showHiddenActivity = false;
+        STATE.deletingIds = {};
         STATE.backups = [];
       }
 
@@ -8822,15 +8830,30 @@
         }, 3200);
       }
 
-      function toastWithUndo(msg, onUndo, durationMs) {
+      function isHiddenOrArchived(it) {
+        if (!it) return true;
+        return (
+          String(it.reportStatus || '').toUpperCase() === 'ARCHIVED' ||
+          String(it.custodyStatus || '').toUpperCase() === 'ARCHIVED' ||
+          it.isArchived === true ||
+          it.isDeleted === true ||
+          Boolean(it.deletedAt)
+        );
+      }
+
+      function toastWithUndo(msg, onUndo, durationMs, toastKey) {
         const ms = durationMs || 8000;
         const lr = document.getElementById('live-region');
         if (lr) lr.textContent = String(msg || '');
         const host = document.getElementById('toast-root');
         if (!host) return;
+        if (toastKey) {
+          host.querySelectorAll('[data-toast-key="' + toastKey + '"]').forEach((n) => n.remove());
+        }
         while (host.children.length >= 3) host.firstElementChild.remove();
         const el = document.createElement('div');
         el.className = 'toast';
+        if (toastKey) el.setAttribute('data-toast-key', toastKey);
         el.style.cssText = 'display:flex;align-items:center;gap:10px;justify-content:space-between;';
         const span = document.createElement('span');
         span.textContent = msg;
@@ -8931,58 +8954,83 @@
         `).join('');
       }
 
-      function runSoftDeleteReport(kind, id, label) {
+      function archiveLocalReport(kind, id) {
+        const nowIso = new Date().toISOString();
+        if (kind === 'FOUND') {
+          const it = STATE.foundItems.find((x) => x.id === id);
+          if (it) {
+            it.reportStatus = 'ARCHIVED';
+            it.isArchived = true;
+            it.deletedAt = nowIso;
+            if (!STATE.archivedFoundItems.some((a) => a.id === id)) {
+              STATE.archivedFoundItems.unshift({ id: it.id, kind: 'FOUND', found_report_ref: it.foundReportRef, physical_item_id: it.physicalItemId, item_name: it.itemName, public_description: it.publicDescription, custody_status: it.custodyStatus, report_status: 'ARCHIVED', found_at: it.foundAt, updated_at: nowIso });
+            }
+          }
+        } else {
+          const r = STATE.lostReports.find((x) => x.id === id);
+          if (r) {
+            r.reportStatus = 'ARCHIVED';
+            r.isArchived = true;
+            r.deletedAt = nowIso;
+            if (!STATE.archivedLostReports.some((a) => a.id === id)) {
+              STATE.archivedLostReports.unshift({ id: r.id, kind: 'LOST', report_ref: r.reportRef, item_name: r.itemName, description: r.description, report_status: 'ARCHIVED', lost_at: r.lostAt, updated_at: nowIso });
+            }
+          }
+        }
+      }
+
+      function unarchiveLocalReport(kind, id) {
+        if (kind === 'FOUND') {
+          const it = STATE.foundItems.find((x) => x.id === id);
+          if (it) { it.reportStatus = 'OPEN'; it.isArchived = false; it.deletedAt = null; }
+          STATE.archivedFoundItems = (STATE.archivedFoundItems || []).filter((x) => x.id !== id);
+        } else {
+          const r = STATE.lostReports.find((x) => x.id === id);
+          if (r) { r.reportStatus = 'OPEN'; r.isArchived = false; r.deletedAt = null; }
+          STATE.archivedLostReports = (STATE.archivedLostReports || []).filter((x) => x.id !== id);
+        }
+      }
+
+      function runSoftDeleteReport(kind, id, label, triggerBtn) {
+        if (!STATE.deletingIds) STATE.deletingIds = {};
+        const lockKey = kind + ':' + id;
+        if (STATE.deletingIds[lockKey]) return;
+        STATE.deletingIds[lockKey] = true;
+        if (triggerBtn) triggerBtn.disabled = true;
+
         const isLive = window.BIET_DATA_LAYER && window.BIET_DATA_LAYER.isLive();
         if (isLive) {
-          persistLiveMutation('soft-del-' + kind + '-' + id, () => window.BIET_DATA_LAYER.invokePrivilegedTransition('biet_soft_delete_report', {
+          // Immediately hide locally so row & counters drop right away
+          archiveLocalReport(kind, id);
+          if (STATE.route.startsWith('/items/') && STATE.selectedBrowseItemId === id) {
+            STATE.route = '/browse';
+            syncHash('/browse');
+          }
+          render();
+          window.BIET_DATA_LAYER.invokePrivilegedTransition('biet_soft_delete_report', {
             p_kind: kind,
             p_id: id
-          }), () => {
-            if (kind === 'FOUND') {
-              const idx = STATE.foundItems.findIndex((x) => x.id === id);
-              if (idx >= 0) {
-                const it = STATE.foundItems[idx];
-                it.reportStatus = 'ARCHIVED';
-                STATE.archivedFoundItems.unshift({ id: it.id, kind: 'FOUND', found_report_ref: it.foundReportRef, physical_item_id: it.physicalItemId, item_name: it.itemName, public_description: it.publicDescription, custody_status: it.custodyStatus, report_status: 'ARCHIVED', found_at: it.foundAt, updated_at: new Date().toISOString() });
-                STATE.foundItems.splice(idx, 1);
-              }
-            } else {
-              const idx = STATE.lostReports.findIndex((x) => x.id === id);
-              if (idx >= 0) {
-                const r = STATE.lostReports[idx];
-                r.reportStatus = 'ARCHIVED';
-                STATE.archivedLostReports.unshift({ id: r.id, kind: 'LOST', report_ref: r.reportRef, item_name: r.itemName, description: r.description, report_status: 'ARCHIVED', lost_at: r.lostAt, updated_at: new Date().toISOString() });
-                STATE.lostReports.splice(idx, 1);
-              }
+          }).then((res) => {
+            delete STATE.deletingIds[lockKey];
+            if (!res || !res.ok) {
+              unarchiveLocalReport(kind, id);
+              toast('Delete failed: ' + ((res && res.error) || 'Please retry.'));
+              render();
+              return;
             }
-            if (STATE.route.startsWith('/items/') && STATE.selectedBrowseItemId === id) {
-              STATE.route = '/browse';
-              syncHash('/browse');
-            }
+            toastWithUndo('Moved "' + (label || 'report') + '" to Deleted.', () => runRestoreReport(kind, id, label), 8000, 'del-' + lockKey);
+          }).catch((err) => {
+            delete STATE.deletingIds[lockKey];
+            unarchiveLocalReport(kind, id);
+            toast('Delete error: ' + String(err && err.message ? err.message : err));
             render();
-            toastWithUndo('Moved "' + (label || 'report') + '" to Deleted.', () => runRestoreReport(kind, id, label), 8000);
           });
           return;
         }
-        if (kind === 'FOUND') {
-          const idx = STATE.foundItems.findIndex((x) => x.id === id);
-          if (idx >= 0) {
-            const it = STATE.foundItems[idx];
-            it.reportStatus = 'ARCHIVED';
-            STATE.archivedFoundItems.unshift({ id: it.id, kind: 'FOUND', found_report_ref: it.foundReportRef, physical_item_id: it.physicalItemId, item_name: it.itemName, public_description: it.publicDescription, custody_status: it.custodyStatus, report_status: 'ARCHIVED', found_at: it.foundAt, updated_at: new Date().toISOString() });
-            STATE.foundItems.splice(idx, 1);
-          }
-        } else {
-          const idx = STATE.lostReports.findIndex((x) => x.id === id);
-          if (idx >= 0) {
-            const r = STATE.lostReports[idx];
-            r.reportStatus = 'ARCHIVED';
-            STATE.archivedLostReports.unshift({ id: r.id, kind: 'LOST', report_ref: r.reportRef, item_name: r.itemName, description: r.description, report_status: 'ARCHIVED', lost_at: r.lostAt, updated_at: new Date().toISOString() });
-            STATE.lostReports.splice(idx, 1);
-          }
-        }
+        archiveLocalReport(kind, id);
+        delete STATE.deletingIds[lockKey];
         render();
-        toastWithUndo('Moved "' + (label || 'report') + '" to Deleted (Demo).', () => runRestoreReport(kind, id, label), 8000);
+        toastWithUndo('Moved "' + (label || 'report') + '" to Deleted (Demo).', () => runRestoreReport(kind, id, label), 8000, 'del-' + lockKey);
       }
 
       function runRestoreReport(kind, id, label) {
@@ -8992,15 +9040,14 @@
             p_kind: kind,
             p_id: id
           }), () => {
-            if (kind === 'FOUND') STATE.archivedFoundItems = STATE.archivedFoundItems.filter((x) => x.id !== id);
-            else STATE.archivedLostReports = STATE.archivedLostReports.filter((x) => x.id !== id);
+            unarchiveLocalReport(kind, id);
             toast('Restored "' + (label || 'report') + '".');
+            render();
             hydrateAuthenticatedLiveSession({ showToast: false });
           });
           return;
         }
-        if (kind === 'FOUND') STATE.archivedFoundItems = STATE.archivedFoundItems.filter((x) => x.id !== id);
-        else STATE.archivedLostReports = STATE.archivedLostReports.filter((x) => x.id !== id);
+        unarchiveLocalReport(kind, id);
         toast('Restored "' + (label || 'report') + '" (Demo).');
         render();
       }
@@ -9889,6 +9936,10 @@
         STATE.archivedFoundItems = [];
         STATE.archivedLostReports = [];
         STATE.adminInvTab = 'active';
+        STATE.showHiddenDropoffs = false;
+        STATE.showHiddenInventory = false;
+        STATE.showHiddenActivity = false;
+        STATE.deletingIds = {};
         STATE.backups = [];
         STATE.studentPreviewMode = false;
         STATE.studentPreviewReturnRoute = null;
@@ -10537,13 +10588,13 @@
 
       function renderStudentDashboard(user) {
         const isStaff = user.roleCode === 'TEACHING_STAFF' || user.roleCode === 'NON_TEACHING_STAFF';
-        const readyCount = STATE.foundItems.filter((it) => ['RECEIVED_BY_ADMIN', 'READY_FOR_COLLECTION'].includes(it.custodyStatus)).length;
-        const pendingCount = STATE.foundItems.filter((it) => it.custodyStatus === 'AWAITING_DEPOSIT').length;
+        const readyCount = STATE.foundItems.filter((it) => !isHiddenOrArchived(it) && ['RECEIVED_BY_ADMIN', 'READY_FOR_COLLECTION'].includes(it.custodyStatus)).length;
+        const pendingCount = STATE.foundItems.filter((it) => !isHiddenOrArchived(it) && it.custodyStatus === 'AWAITING_DEPOSIT').length;
         const heroCounterText = (readyCount > 0 && pendingCount > 0)
           ? `${readyCount} Ready · ${pendingCount} Reported`
           : (readyCount > 0 ? `${readyCount} Ready to Collect` : (pendingCount > 0 ? `${pendingCount} Found Reported` : 'Campus Portal Active'));
         const nearbyFound = STATE.foundItems
-          .filter((it) => it.isPublicListed !== false && it.custodyStatus !== 'CANCELLED_NOT_DEPOSITED' && it.custodyStatus !== 'ARCHIVED' && it.reportStatus !== 'ARCHIVED')
+          .filter((it) => !isHiddenOrArchived(it) && it.isPublicListed !== false && it.custodyStatus !== 'CANCELLED_NOT_DEPOSITED')
           .sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt))
           .slice(0, 2);
         ensureSignedDropoffPhotos(nearbyFound);
@@ -10684,7 +10735,7 @@
 
         if (f.type === 'ALL' || f.type === 'FOUND') {
           found = STATE.foundItems
-            .filter((it) => it.isPublicListed !== false && it.custodyStatus !== 'CANCELLED_NOT_DEPOSITED' && it.custodyStatus !== 'ARCHIVED' && it.reportStatus !== 'ARCHIVED')
+            .filter((it) => !isHiddenOrArchived(it) && it.isPublicListed !== false && it.custodyStatus !== 'CANCELLED_NOT_DEPOSITED')
             .map(toPublicFoundDTO)
             .filter((p) => {
               if (q && !(p.itemName + ' ' + p.publicDescription + ' ' + (p.physicalItemId || '') + ' ' + (p.foundReportRef || '')).toLowerCase().includes(q)) return false;
@@ -10700,7 +10751,7 @@
 
         if (f.type === 'ALL' || f.type === 'LOST') {
           lost = STATE.lostReports
-            .filter((r) => r.reportStatus !== 'WITHDRAWN' && r.reportStatus !== 'ARCHIVED')
+            .filter((r) => !isHiddenOrArchived(r) && r.reportStatus !== 'WITHDRAWN')
             .map(toPublicLostDTO)
             .filter((r) => {
               if (q && !(r.itemName + ' ' + r.description + ' ' + r.reportRef).toLowerCase().includes(q)) return false;
@@ -11269,8 +11320,8 @@
       }
 
       function renderMyActivityPage(user) {
-        const myLost = STATE.lostReports.filter((r) => r.reporterId === user.id);
-        const myFound = STATE.foundItems.filter((it) => it.finderId === user.id);
+        const myLost = STATE.lostReports.filter((r) => !isHiddenOrArchived(r) && r.reporterId === user.id);
+        const myFound = STATE.foundItems.filter((it) => !isHiddenOrArchived(it) && it.finderId === user.id);
         const myClaims = STATE.claims.filter((c) => c.claimantId === user.id);
         const tab = STATE.myActivityTab;
 
@@ -11281,12 +11332,25 @@
               <p class="page-sub">Manage active reports before deposit, follow ownership claim progression, chat privately with BIET Admins, and print completed Collection Receipts.</p>
             </div>
 
-            <div class="tabs no-scrollbar">
-              <button type="button" class="tab-btn ${tab === 'lost' ? 'active' : ''}" data-activity-tab="lost">Lost Reports (${myLost.length})</button>
-              <button type="button" class="tab-btn ${tab === 'found' ? 'active' : ''}" data-activity-tab="found">Found Reports (${myFound.length})</button>
-              <button type="button" class="tab-btn ${tab === 'claims' ? 'active' : ''}" data-activity-tab="claims">My Claims (${myClaims.length})</button>
-              <button type="button" class="tab-btn ${tab === 'deleted' ? 'active' : ''}" data-activity-tab="deleted">Deleted (${(STATE.archivedFoundItems || []).length + (STATE.archivedLostReports || []).length})</button>
+            <div class="row-between" style="flex-wrap:wrap;gap:8px;">
+              <div class="tabs no-scrollbar" style="flex:1;min-width:0;">
+                <button type="button" class="tab-btn ${tab === 'lost' ? 'active' : ''}" data-activity-tab="lost">Lost Reports (${myLost.length})</button>
+                <button type="button" class="tab-btn ${tab === 'found' ? 'active' : ''}" data-activity-tab="found">Found Reports (${myFound.length})</button>
+                <button type="button" class="tab-btn ${tab === 'claims' ? 'active' : ''}" data-activity-tab="claims">My Claims (${myClaims.length})</button>
+              </div>
+              <button type="button" class="btn btn-sm ${STATE.showHiddenActivity ? 'btn-navy' : 'btn-outline'}" data-action="toggle-hidden-activity" aria-pressed="${STATE.showHiddenActivity ? 'true' : 'false'}" style="border-radius:999px;white-space:nowrap;">
+                ${STATE.showHiddenActivity ? 'Hide List' : 'View Hidden'}
+              </button>
             </div>
+            ${STATE.showHiddenActivity ? `
+              <section class="card stack-sm" aria-label="Hidden / Deleted Reports">
+                <div class="row-between" style="flex-wrap:wrap;gap:8px;">
+                  <strong class="small">Hidden / Deleted Reports (${(STATE.archivedFoundItems || []).length + (STATE.archivedLostReports || []).length})</strong>
+                  <button type="button" class="btn btn-sm btn-outline" data-action="toggle-hidden-activity">Hide List</button>
+                </div>
+                <div class="stack-sm">${renderTrashListHtml()}</div>
+              </section>
+            ` : ''}
 
             ${tab === 'lost' ? `
               <div class="stack-md">
@@ -11504,7 +11568,7 @@
             </div>
 
             ${(() => {
-              const myLost = STATE.lostReports.filter((r) => r.reporterId === user.id);
+              const myLost = STATE.lostReports.filter((r) => !isHiddenOrArchived(r) && r.reporterId === user.id);
               return `
                 <div class="card stack-md">
                   <div class="row-between" style="flex-wrap:wrap;gap:8px;">
@@ -11664,9 +11728,9 @@
       }
 
       function renderStaffDashboard(user) {
-        const awaitingDeposit = STATE.foundItems.filter((i) => i.custodyStatus === 'AWAITING_DEPOSIT');
-        const myFoundLogs = STATE.foundItems.filter((i) => i.finderId === user.id || i.reporterUserId === user.id);
-        const activeLost = STATE.lostReports.filter((r) => ['OPEN', 'ACTIVE', 'FLAGGED', 'MATCHED_LINKED'].includes(r.reportStatus));
+        const awaitingDeposit = STATE.foundItems.filter((i) => !isHiddenOrArchived(i) && i.custodyStatus === 'AWAITING_DEPOSIT');
+        const myFoundLogs = STATE.foundItems.filter((i) => !isHiddenOrArchived(i) && (i.finderId === user.id || i.reporterUserId === user.id));
+        const activeLost = STATE.lostReports.filter((r) => !isHiddenOrArchived(r) && ['OPEN', 'ACTIVE', 'FLAGGED', 'MATCHED_LINKED'].includes(r.reportStatus));
         const myClaims = STATE.claims.filter((c) => c.claimantId === user.id || c.claimantUserId === user.id);
 
         return `
@@ -11761,8 +11825,8 @@
 
       function renderStaffQueuePage(user) {
         const filter = STATE.staffQueueFilter || 'ALL';
-        const awaiting = STATE.foundItems.filter((i) => i.custodyStatus === 'AWAITING_DEPOSIT');
-        const lost = STATE.lostReports.filter((r) => ['OPEN', 'ACTIVE', 'FLAGGED', 'MATCHED_LINKED'].includes(r.reportStatus));
+        const awaiting = STATE.foundItems.filter((i) => !isHiddenOrArchived(i) && i.custodyStatus === 'AWAITING_DEPOSIT');
+        const lost = STATE.lostReports.filter((r) => !isHiddenOrArchived(r) && ['OPEN', 'ACTIVE', 'FLAGGED', 'MATCHED_LINKED'].includes(r.reportStatus));
 
         return `
           <div class="stack-md">
@@ -11894,9 +11958,7 @@
                 </div>
               `).join('')}
 
-              <div class="admin-nav-group">Operational Access</div>
-              <button type="button" class="admin-nav-btn" data-nav="/admin/dashboard">
-              </button>
+
             </nav>
 
             <div style="border-top:1px solid rgba(255,255,255,0.08);padding:14px;">
@@ -11946,8 +12008,8 @@
       }
 
       function renderOverviewQuickActions() {
-        const awaitCount = STATE.foundItems.filter((i) => i.custodyStatus === 'AWAITING_DEPOSIT').length;
-        const storedCount = STATE.foundItems.filter((i) => ['RECEIVED_BY_ADMIN', 'STORED'].includes(i.custodyStatus)).length;
+        const awaitCount = STATE.foundItems.filter((i) => !isHiddenOrArchived(i) && i.custodyStatus === 'AWAITING_DEPOSIT').length;
+        const storedCount = STATE.foundItems.filter((i) => !isHiddenOrArchived(i) && ['RECEIVED_BY_ADMIN', 'STORED'].includes(i.custodyStatus)).length;
         return `
           <div class="biet-qa-grid no-print" role="region" aria-label="Quick Actions">
             <button type="button" class="card biet-qa-card" data-nav="/admin/found-reports">
@@ -11981,8 +12043,8 @@
       function renderOwnerOverviewPage() {
         const totalUsers = STATE.users.length;
         const activeAdmins = STATE.users.filter((u) => u.roleCode === 'ADMIN' && u.status === 'ACTIVE').length;
-        const inCustody = STATE.foundItems.filter((i) => ['RECEIVED_BY_ADMIN', 'STORED'].includes(i.custodyStatus)).length;
-        const returnedCnt = STATE.foundItems.filter((i) => i.custodyStatus === 'RETURNED').length;
+        const inCustody = STATE.foundItems.filter((i) => !isHiddenOrArchived(i) && ['RECEIVED_BY_ADMIN', 'STORED'].includes(i.custodyStatus)).length;
+        const returnedCnt = STATE.foundItems.filter((i) => !isHiddenOrArchived(i) && i.custodyStatus === 'RETURNED').length;
         const pendingFlags = STATE.reportFlags.filter((f) => f.status === 'PENDING').length;
         const modeLive = window.BIET_DATA_LAYER && window.BIET_DATA_LAYER.isLive();
 
@@ -12357,7 +12419,7 @@
       }
 
       function renderAdminShell(user, contentHtml) {
-        const awaitCnt = STATE.foundItems.filter((i) => i.custodyStatus === 'AWAITING_DEPOSIT').length;
+        const awaitCnt = STATE.foundItems.filter((i) => !isHiddenOrArchived(i) && i.custodyStatus === 'AWAITING_DEPOSIT').length;
         const claimsCnt = STATE.claims.filter((c) => ['CLAIM_SUBMITTED', 'UNDER_REVIEW', 'INFO_REQUESTED'].includes(c.claimStatus)).length;
         const readyCnt = STATE.claims.filter((c) => ['VERIFICATION_PENDING', 'VERIFIED_READY'].includes(c.claimStatus)).length;
         const unread = getUserNotifications(user).filter((n) => !n.read).length;
@@ -12516,10 +12578,11 @@
       }
 
       function renderAdminDashboard() {
-        const countCust = (st) => STATE.foundItems.filter((i) => i.custodyStatus === st).length;
+        const activeFoundAll = STATE.foundItems.filter((i) => !isHiddenOrArchived(i));
+        const countCust = (st) => activeFoundAll.filter((i) => i.custodyStatus === st).length;
         const pendingClaims = STATE.claims.filter((c) => ['CLAIM_SUBMITTED', 'UNDER_REVIEW', 'INFO_REQUESTED'].includes(c.claimStatus)).length;
         const readyCount = STATE.claims.filter((c) => ['VERIFICATION_PENDING', 'VERIFIED_READY'].includes(c.claimStatus)).length;
-        const openLost = STATE.lostReports.filter((r) => ['OPEN', 'FLAGGED', 'MATCHED_LINKED'].includes(r.reportStatus)).length;
+        const openLost = STATE.lostReports.filter((r) => !isHiddenOrArchived(r) && ['OPEN', 'FLAGGED', 'MATCHED_LINKED'].includes(r.reportStatus)).length;
         const isOwner = Boolean(currentUser() && currentUser().roleCode === 'SYSTEM_OWNER');
 
         const priorityTasks = [
@@ -12548,7 +12611,7 @@
                 </div>
                 <div class="biet-dash-vault-pill">
                   <span class="biet-dash-vault-dot"></span>
-                  <span>ACTIVE VAULT · ${STATE.foundItems.length} RECORDS</span>
+                  <span>ACTIVE VAULT · ${activeFoundAll.length} RECORDS</span>
                 </div>
               </div>
               <div class="biet-dash-actions no-print">
@@ -12635,7 +12698,8 @@
       function renderAdminFoundReportsPage() {
         const f = STATE.adminFoundFilter;
         const showPhotos = Boolean(STATE.showDropoffPhotos);
-        const rows = STATE.foundItems.filter((it) => !f || it.custodyStatus === f);
+        const showHidden = Boolean(STATE.showHiddenDropoffs);
+        const rows = STATE.foundItems.filter((it) => !isHiddenOrArchived(it) && (!f || it.custodyStatus === f));
         if (showPhotos) ensureSignedDropoffPhotos(rows);
 
         return `
@@ -12649,6 +12713,9 @@
                 <button type="button" class="btn btn-sm ${showPhotos ? 'btn-navy' : 'btn-outline'}" data-action="toggle-dropoff-photos" aria-pressed="${showPhotos ? 'true' : 'false'}" style="border-radius:999px;white-space:nowrap;">
                   ${ic('camera', 14)} Show Photos${showPhotos ? ': ON' : ''}
                 </button>
+                <button type="button" class="btn btn-sm ${showHidden ? 'btn-navy' : 'btn-outline'}" data-action="toggle-hidden-dropoffs" aria-pressed="${showHidden ? 'true' : 'false'}" style="border-radius:999px;white-space:nowrap;">
+                  ${showHidden ? 'Hide List' : 'View Hidden'}
+                </button>
                 <select id="admin-found-filter" class="select" style="width:auto;min-width:210px;max-width:100%;" aria-label="Filter found queue">
                   <option value="AWAITING_DEPOSIT" ${f === 'AWAITING_DEPOSIT' ? 'selected' : ''}>Awaiting Physical Deposit</option>
                   <option value="RECEIVED_BY_ADMIN" ${f === 'RECEIVED_BY_ADMIN' ? 'selected' : ''}>Already Received by Admin</option>
@@ -12656,6 +12723,26 @@
                 </select>
               </div>
             </div>
+
+            ${showHidden ? `
+              <section class="card stack-sm" aria-label="Hidden / Deleted Found Reports">
+                <div class="row-between" style="flex-wrap:wrap;gap:8px;">
+                  <strong class="small">Hidden / Deleted Found Reports (${(STATE.archivedFoundItems || []).length})</strong>
+                  <button type="button" class="btn btn-sm btn-outline" data-action="toggle-hidden-dropoffs">Hide List</button>
+                </div>
+                ${(STATE.archivedFoundItems || []).length === 0 ? '<p class="small muted">No hidden found reports.</p>' : (STATE.archivedFoundItems || []).map((x) => `
+                  <div class="card-subtle row-between" style="flex-wrap:wrap;gap:8px;padding:10px 12px;">
+                    <div style="min-width:0;flex:1;">
+                      <div class="row" style="gap:6px;flex-wrap:wrap;">
+                        <span class="code-chip">${esc(x.physical_item_id || x.found_report_ref || 'FOUND')}</span>
+                        <strong class="small break-words">${esc(x.item_name)}</strong>
+                      </div>
+                    </div>
+                    <button type="button" class="btn btn-sm btn-navy" data-restore-kind="FOUND" data-restore-id="${esc(x.id)}" data-restore-label="${esc(x.item_name)}">Restore</button>
+                  </div>
+                `).join('')}
+              </section>
+            ` : ''}
 
             ${rows.length === 0 ? `<div class="empty-state"><div class="empty-state-ic">${ic('inbox', 20)}</div><p>No found reports in this filter state.</p></div>` : `
               <div class="mobile-only-cards">
@@ -12769,6 +12856,7 @@
         const f = STATE.adminInvFilters;
         const q = f.q.trim().toLowerCase();
         const rows = STATE.foundItems.filter((it) => {
+          if (isHiddenOrArchived(it)) return false;
           if (f.custodyStatus && it.custodyStatus !== f.custodyStatus) return false;
           if (f.storageLocationId && String(it.storageLocationId) !== f.storageLocationId) return false;
           if (q && !(it.itemName + ' ' + (it.physicalItemId || '') + ' ' + (it.foundReportRef || '')).toLowerCase().includes(q)) return false;
@@ -12864,24 +12952,32 @@
 
       function renderAdminInventoryPage() {
         const f = STATE.adminInvFilters;
-        const tab = STATE.adminInvTab || 'active';
-        const trashCount = (STATE.archivedFoundItems || []).length + (STATE.archivedLostReports || []).length;
+        const activeCount = STATE.foundItems.filter((it) => !isHiddenOrArchived(it)).length;
+        const showHidden = Boolean(STATE.showHiddenInventory);
         return `
           <div class="stack-lg">
             <div class="page-header" style="flex-wrap:wrap;gap:10px;">
               <div>
                 <h1 class="page-title">Items in Storage</h1>
-                <p class="page-sub">Inspect admin-only private ownership clues, move storage shelves, moderate spam, and restore deleted reports.</p>
+                <p class="page-sub">Inspect admin-only private ownership clues, move storage shelves, and manage custody records.</p>
               </div>
-              <span class="xsmall mono muted">${STATE.foundItems.length} Active · ${trashCount} In Trash</span>
+              <div class="row" style="gap:8px;flex-wrap:wrap;align-items:center;">
+                <span class="xsmall mono muted">${activeCount} Active</span>
+                <button type="button" class="btn btn-sm ${showHidden ? 'btn-navy' : 'btn-outline'}" data-action="toggle-hidden-inventory" aria-pressed="${showHidden ? 'true' : 'false'}" style="border-radius:999px;white-space:nowrap;">
+                  ${showHidden ? 'Hide List' : 'View Hidden'}
+                </button>
+              </div>
             </div>
 
-            <div class="tabs no-scrollbar">
-              <button type="button" class="tab-btn ${tab === 'active' ? 'active' : ''}" data-admin-inv-tab="active">Active (${STATE.foundItems.length})</button>
-              <button type="button" class="tab-btn ${tab === 'trash' ? 'active' : ''}" data-admin-inv-tab="trash">Deleted / Trash (${trashCount})</button>
-            </div>
-
-            ${tab === 'trash' ? `<div class="stack-md">${renderTrashListHtml()}</div>` : `
+            ${showHidden ? `
+              <section class="card stack-sm" aria-label="Hidden / Deleted Reports">
+                <div class="row-between" style="flex-wrap:wrap;gap:8px;">
+                  <strong class="small">Hidden / Deleted Reports (${(STATE.archivedFoundItems || []).length + (STATE.archivedLostReports || []).length})</strong>
+                  <button type="button" class="btn btn-sm btn-outline" data-action="toggle-hidden-inventory">Hide List</button>
+                </div>
+                <div class="stack-sm">${renderTrashListHtml()}</div>
+              </section>
+            ` : ''}
               <div class="card grid-3">
                 <div class="search-wrap" style="min-width:0;">
                   <span class="search-ic">${ic('search', 16)}</span>
@@ -12898,7 +12994,6 @@
               </div>
 
               <div id="inv-table-host">${renderAdminInventoryTableHtml()}</div>
-            `}
           </div>
         `;
       }
@@ -13500,7 +13595,7 @@
       }
 
       function renderAdminReportsPage(user) {
-        const escItems = STATE.foundItems.filter((i) => i.custodyStatus === 'UNCLAIMED_ESCALATED');
+        const escItems = STATE.foundItems.filter((i) => !isHiddenOrArchived(i) && i.custodyStatus === 'UNCLAIMED_ESCALATED');
         const filteredLogs = STATE.adminLogs.filter((l) => !STATE.adminLogFilter || l.actionType === STATE.adminLogFilter);
         const actionTypes = Array.from(new Set(STATE.adminLogs.map((l) => l.actionType)));
         const filteredFlags = STATE.reportFlags.filter((fl) => !STATE.adminFlagFilter || fl.status === STATE.adminFlagFilter);
@@ -15132,7 +15227,30 @@
         }
 
         if (target.hasAttribute('data-soft-delete-id')) {
-          runSoftDeleteReport(target.getAttribute('data-soft-delete-kind'), target.getAttribute('data-soft-delete-id'), target.getAttribute('data-soft-delete-label'));
+          e.preventDefault();
+          e.stopPropagation();
+          runSoftDeleteReport(target.getAttribute('data-soft-delete-kind'), target.getAttribute('data-soft-delete-id'), target.getAttribute('data-soft-delete-label'), target);
+          return;
+        }
+        if (target.getAttribute('data-action') === 'toggle-hidden-dropoffs') {
+          e.preventDefault();
+          STATE.showHiddenDropoffs = !STATE.showHiddenDropoffs;
+          render();
+          if (STATE.showHiddenDropoffs) loadArchivedReports(true);
+          return;
+        }
+        if (target.getAttribute('data-action') === 'toggle-hidden-inventory') {
+          e.preventDefault();
+          STATE.showHiddenInventory = !STATE.showHiddenInventory;
+          render();
+          if (STATE.showHiddenInventory) loadArchivedReports(true);
+          return;
+        }
+        if (target.getAttribute('data-action') === 'toggle-hidden-activity') {
+          e.preventDefault();
+          STATE.showHiddenActivity = !STATE.showHiddenActivity;
+          render();
+          if (STATE.showHiddenActivity) loadArchivedReports(true);
           return;
         }
         if (target.hasAttribute('data-restore-id')) {
@@ -17375,6 +17493,10 @@
         STATE.archivedFoundItems = [];
         STATE.archivedLostReports = [];
         STATE.adminInvTab = 'active';
+        STATE.showHiddenDropoffs = false;
+        STATE.showHiddenInventory = false;
+        STATE.showHiddenActivity = false;
+        STATE.deletingIds = {};
         STATE.notifications = [];
         STATE.receipts = [];
         STATE.backups = [];
@@ -17480,7 +17602,10 @@
                   internalNotes: x.internal_notes || '',
                   photoUrl: x.photo_url || '',
                   photoDataUrl: x.photo_url || '',
-                  isPublicListed: x.report_status !== 'ARCHIVED' && x.custody_status !== 'CANCELLED_NOT_DEPOSITED',
+                  isPublicListed: x.report_status !== 'ARCHIVED' && x.custody_status !== 'ARCHIVED' && x.custody_status !== 'CANCELLED_NOT_DEPOSITED' && !x.deleted_at,
+                  isArchived: x.report_status === 'ARCHIVED' || x.custody_status === 'ARCHIVED' || Boolean(x.deleted_at),
+                  isDeleted: Boolean(x.deleted_at),
+                  deletedAt: x.deleted_at || null,
                   custodyStatus: x.custody_status,
                   reportStatus: x.report_status || 'OPEN',
                   storageLocationId: x.storage_location_id ? String(x.storage_location_id) : null,
@@ -17500,6 +17625,9 @@
                   reporterId: x.reporter_id || null,
                   description: x.description || '',
                   photoDataUrl: x.photo_url || '',
+                  isArchived: x.report_status === 'ARCHIVED' || Boolean(x.deleted_at),
+                  isDeleted: Boolean(x.deleted_at),
+                  deletedAt: x.deleted_at || null,
                   reportStatus: x.report_status || 'OPEN',
                   lostAt: x.lost_at || x.created_at,
                   createdAt: x.created_at
@@ -17647,9 +17775,7 @@
             if (typeof startAppSessionTracking === 'function') {
               startAppSessionTracking();
             }
-            if (typeof loadArchivedReports === 'function') {
-              loadArchivedReports(false);
-            }
+            /* Archived/hidden reports are loaded on-demand when user clicks "View Hidden". */
             if (typeof syncPushSubscriptionState === 'function') {
               syncPushSubscriptionState().then(() => { if (STATE.route === '/profile') render(); });
             }
