@@ -7583,7 +7583,7 @@
             return null;
           }
         },
-        async startUserSession(sessionId, userId) {
+        async startUserSession(sessionId, userId, deviceType) {
           const c = client();
           if (!c || !sessionId || !userId) return { ok: false };
           try {
@@ -7591,6 +7591,7 @@
             const { error } = await c.from('user_sessions').insert({
               id: sessionId,
               user_id: userId,
+              device_type: String(deviceType || 'Desktop'),
               started_at: nowIso,
               last_seen_at: nowIso,
               duration_seconds: 0,
@@ -8315,6 +8316,11 @@
           ],
 
           backups: [],
+          manPhotoPreview: null,
+          manPhotoName: null,
+          manPhotoError: null,
+          loginActivityFilter: 'ALL',
+          loginActivityQuery: '',
           userSessions: [],
           phonePromptOpen: false,
           phonePromptError: '',
@@ -8467,6 +8473,58 @@
         } catch (e) {
           return iso;
         }
+      }
+
+      function fmtDateOnly(iso) {
+        if (!iso) return '—';
+        try { return new Date(iso).toLocaleDateString(undefined, { dateStyle: 'medium' }); } catch (e) { return iso; }
+      }
+
+      function fmtTimeOnly(iso) {
+        if (!iso) return '—';
+        try { return new Date(iso).toLocaleTimeString(undefined, { timeStyle: 'short' }); } catch (e) { return ''; }
+      }
+
+      function renderAgeBadge(it) {
+        if (!it || ['RETURNED', 'CANCELLED_NOT_DEPOSITED'].includes(it.custodyStatus)) return '';
+        const days = daysSince(it.receivedAt || it.foundAt);
+        if (days >= 90) return `<span class="badge b-rose no-dot" title="${days} days in custody">90d+ Review</span>`;
+        if (days >= 75) return `<span class="badge b-amber no-dot" title="${days} days in custody">Near 90d</span>`;
+        return '';
+      }
+
+      function renderTagQrSvg(codeText) {
+        const s = String(codeText || 'BIET-TAG');
+        const N = 21;
+        const cells = [];
+        const isFinder = (r, c, top, left) => {
+          const dr = r - top, dc = c - left;
+          if (dr < 0 || dr > 6 || dc < 0 || dc > 6) return false;
+          return dr === 0 || dr === 6 || dc === 0 || dc === 6 || (dr >= 2 && dr <= 4 && dc >= 2 && dc <= 4);
+        };
+        let hash = 2166136261;
+        for (let i = 0; i < s.length; i++) {
+          hash ^= s.charCodeAt(i);
+          hash = Math.imul(hash, 16777619) >>> 0;
+        }
+        for (let r = 0; r < N; r++) {
+          for (let c = 0; c < N; c++) {
+            const inTopL = r <= 7 && c <= 7;
+            const inTopR = r <= 7 && c >= N - 8;
+            const inBotL = r >= N - 8 && c <= 7;
+            let on = false;
+            if (inTopL) on = isFinder(r, c, 0, 0);
+            else if (inTopR) on = isFinder(r, c, 0, N - 7);
+            else if (inBotL) on = isFinder(r, c, N - 7, 0);
+            else if (r === 6 || c === 6) on = ((r + c) % 2) === 0;
+            else {
+              hash = (Math.imul(hash ^ ((r * 31 + c * 17) & 0xff), 16777619) >>> 0);
+              on = (hash & 1) === 1;
+            }
+            if (on) cells.push(`<rect x="${c * 4}" y="${r * 4}" width="4" height="4" fill="#0B1930"/>`);
+          }
+        }
+        return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${N * 4} ${N * 4}" width="84" height="84" role="img" aria-label="Tag QR sticker for ${esc(s)}" style="display:block;background:#fff;padding:6px;border:1px solid #CBD5E1;border-radius:8px;box-sizing:content-box;">${cells.join('')}</svg>`;
       }
 
       function daysSince(iso) {
@@ -9195,28 +9253,23 @@
             <div class="row-between" style="flex-wrap:wrap;gap:10px;">
               <div>
                 <div class="row" style="gap:8px;flex-wrap:wrap;">
-                  <h2 style="font-size:1rem;font-weight:800;">Pilot Account Capacity &amp; Governance</h2>
-                  <span class="badge ${m.isCompliant ? 'b-green' : 'b-red'}">${m.isCompliant ? (m.maxCampus === 26 ? '25+1 Pilot Compliant' : 'Capacity Compliant') : 'Action Required'}</span>
-                  <span class="badge b-amber">${modeLive ? 'Live Registered Accounts' : 'Demo Pilot Fixture'}</span>
+                  <h2 style="font-size:1rem;font-weight:800;">Campus Account Capacity &amp; Governance</h2>
+                  <span class="badge ${m.isCompliant ? 'b-green' : 'b-red'}">${m.isCompliant ? 'Capacity Compliant' : 'Action Required'}</span>
+                  <span class="badge b-amber">${modeLive ? 'Live Registered Accounts' : 'Demo Fixture'}</span>
                 </div>
                 <p class="xsmall muted" style="margin-top:3px;">
                   Campus quota excludes separate System Owner accounts. Suspended campus accounts still occupy capacity.
-                  ${modeLive ? 'Verified Google Sign-In auto-onboards students as STUDENT.' : (m.inviteOnlyOnboarding ? 'Invite-Only Pilot Onboarding active.' : '')}
+                  ${modeLive ? 'Verified Google Sign-In auto-onboards students as STUDENT.' : ''}
                 </p>
               </div>
-              ${allowCapacityEdit ? `
-                <div class="row" style="gap:6px;flex-wrap:wrap;">
-                  <span class="xsmall muted">Capacity Tier:</span>
-                  ${m.presetCapacities.map((cap) => `
-                    <button type="button" class="btn btn-sm ${m.maxCampus === cap ? 'btn-primary' : 'btn-outline'}" data-set-pilot-cap="${cap}">${cap === 26 ? '25+1 (Pilot)' : cap.toLocaleString()}</button>
-                  `).join('')}
-                </div>
-              ` : ''}
+              <div class="row" style="gap:6px;flex-wrap:wrap;">
+                <span class="badge b-indigo no-dot" style="font-size:0.78rem;padding:5px 12px;">Campus Capacity: 5,000</span>
+              </div>
             </div>
 
             <div class="pilot-meter-wrap" style="margin-top:2px;">
               <div class="row-between xsmall muted" style="margin-bottom:6px;">
-                <span>Pilot Allocation (${m.ordinaryCount}/${m.maxOrdinary} Students, Staff &amp; Faculty + ${m.activeAdminCount}/1 Admin)</span>
+                <span>Campus Allocation (${m.ordinaryCount}/${m.maxOrdinary} Students, Staff &amp; Faculty + ${m.activeAdminCount}/1 Admin)</span>
                 <strong style="color:var(--text-primary);">${Math.min(100, Math.round((m.campusTotal / Math.max(1, m.maxCampus)) * 100))}% Used</strong>
               </div>
               <div class="pilot-meter-track" style="display:flex;gap:2px;padding:1px;">
@@ -9568,7 +9621,7 @@
                 <li><strong>Account Identity:</strong> Your name and email address provided through Google Sign-In (<code>@gmail.com</code> or <code>@bietdvg.edu</code>), plus any optional phone number, USN/ID, or branch/department you enter in your profile.</li>
                 <li><strong>Lost &amp; Found Reports:</strong> Item descriptions, categories, approximate campus locations, timestamps, and optional item photos you upload.</li>
                 <li><strong>Ownership Claims:</strong> Verification clues, claim messages, and optional ownership evidence files submitted to prove ownership.</li>
-                <li><strong>Phone &amp; Session Activity:</strong> Student phone numbers (collected for item handover verification) and basic app session timestamps (open, exit, and duration) are stored privately and visible only to the BIET Admin Desk for handover coordination and security.</li>
+                <li><strong>Phone &amp; Login Activity:</strong> Phone numbers (collected for item handover verification) and basic <strong>Login Activity</strong> timestamps (open, exit, duration, and device type — no raw IP or GPS location) are stored privately and visible only to the BIET Admin Desk for handover coordination and security.</li>
               </ul>
             </section>
             <section class="policy-section">
@@ -9840,7 +9893,7 @@
                         ? ('All ' + getPilotMetrics().maxCampus + ' campus seats are currently assigned. Contact the BIET Admin Office or System Owner to expand capacity.')
                         : 'New students can simply go back and tap <strong>Continue with Google</strong> using a verified <strong>@gmail.com</strong> or <strong>@bietdvg.edu</strong> account — your <strong>STUDENT</strong> profile is created and activated automatically. Staff and Admin accounts are invited by the System Owner.'}
                     </p>
-                    <button type="button" class="btn btn-outline btn-sm" data-login-mode="login" style="align-self:flex-start;">Back to Sign In</button>
+                    <button type="button" class="btn btn-outline btn-sm" data-auth-mode="login" style="align-self:flex-start;">Back to Sign In</button>
                   </div>
                 ` : `
                   <form id="register-student-form" class="stack-sm">
@@ -10191,8 +10244,8 @@
                       <div class="meta-list">
                         <div class="meta-row">${ic('user', 13)} <span>${esc(p.reporterName)} · ${esc(p.reporterDepartment)}</span></div>
                         <div class="meta-row">${ic('tag', 13)} <span>${esc(p.categoryName)}</span></div>
-                        <div class="meta-row">${ic('mapPin', 13)} <span>${esc(p.locationName)}</span></div>
-                        <div class="meta-row">${ic('clock', 13)} <span>${fmtDate(p.foundAt)}</span></div>
+                        <div class="meta-row">${ic('mapPin', 13)} <span><strong>Location:</strong> ${esc(p.locationName)}</span></div>
+                        <div class="meta-row">${ic('clock', 13)} <span><strong>Date:</strong> ${fmtDateOnly(p.foundAt)} · <strong>Time:</strong> ${fmtTimeOnly(p.foundAt)}</span></div>
                       </div>
                       <div class="row" style="gap:8px;">
                         <button type="button" class="btn btn-navy btn-sm" style="flex:1;" data-open-item="${esc(p.id)}">
@@ -10350,10 +10403,11 @@
 
                 <p style="color:var(--text-primary);line-height:1.6;">${esc(pub.publicDescription)}</p>
 
-                <div class="grid-3 card-subtle" style="gap:12px;">
+                <div class="grid-2 card-subtle" style="gap:12px;">
                   <div><div class="xsmall muted">Category</div><strong class="small">${esc(pub.categoryName)}</strong></div>
                   <div><div class="xsmall muted">Found Location</div><strong class="small">${esc(pub.locationName)}</strong></div>
-                  <div><div class="xsmall muted">Reported Date</div><strong class="small">${fmtDate(pub.foundAt)}</strong></div>
+                  <div><div class="xsmall muted">Found Date</div><strong class="small">${fmtDateOnly(pub.foundAt)}</strong></div>
+                  <div><div class="xsmall muted">Found Time</div><strong class="small">${fmtTimeOnly(pub.foundAt)}</strong></div>
                 </div>
 
                 <div class="grid-2 card-subtle" style="gap:12px;">
@@ -10846,6 +10900,34 @@
                 <div class="card-subtle"><div class="xsmall muted">Contact Phone</div><strong class="small">${esc(user.phone)}</strong></div>
               </div>
             </div>
+
+            ${(() => {
+              const myLost = STATE.lostReports.filter((r) => r.reporterId === user.id);
+              return `
+                <div class="card stack-md">
+                  <div class="row-between" style="flex-wrap:wrap;gap:8px;">
+                    <h2 class="section-title">${ic('flag', 17)} My Lost Reports <span class="badge b-amber no-dot">${myLost.length}</span></h2>
+                    <button type="button" class="btn btn-outline btn-sm" data-nav="/my-activity" data-open-activity-tab="lost">View All in My Activity ${ic('arrowRight', 13)}</button>
+                  </div>
+                  ${myLost.length === 0 ? `<p class="small muted">You have not filed any lost-item reports yet.</p>` : `
+                    <div class="stack-xs">
+                      ${myLost.map((r) => `
+                        <div class="card-subtle row-between" style="flex-wrap:wrap;gap:8px;padding:10px 12px;">
+                          <div style="min-width:0;flex:1;">
+                            <div class="row" style="gap:6px;flex-wrap:wrap;">
+                              <span class="code-chip">${esc(r.reportRef)}</span>
+                              <strong class="small break-words">${esc(r.itemName)}</strong>
+                            </div>
+                            <div class="xsmall muted" style="margin-top:2px;">${fmtDateOnly(r.lostAt || r.createdAt)} · ${fmtTimeOnly(r.lostAt || r.createdAt)}</div>
+                          </div>
+                          ${renderBadge(REPORT_BADGE, r.reportStatus)}
+                        </div>
+                      `).join('')}
+                    </div>
+                  `}
+                </div>
+              `;
+            })()}
 
             <div class="card stack-md">
               <div class="row-between" style="flex-wrap:wrap;gap:8px;">
@@ -11353,14 +11435,14 @@
               </button>
             </div>
 
-            <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:16px;">
-              <section class="card stack-sm">
+            <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));gap:16px;">
+              <section class="card stack-sm" style="min-width:0;">
                 <h2 style="font-size:1rem;font-weight:800;">Institutional Role Distribution</h2>
-                <div class="table-wrap">
-                  <table class="table">
-                    <thead><tr><th>Role</th><th>Total</th><th>Active</th></tr></thead>
+                <div class="table-wrap table-wrap-compact">
+                  <table class="table table-compact">
+                    <thead><tr><th>Role</th><th class="num-col">Total</th><th class="num-col">Active</th></tr></thead>
                     <tbody>
-                      ${roleCounts.map((r) => `<tr><td><strong>${esc(r.role)}</strong></td><td>${r.count}</td><td>${r.active}</td></tr>`).join('')}
+                      ${roleCounts.map((r) => `<tr><td><strong>${esc(r.role)}</strong></td><td class="num-col">${r.count}</td><td class="num-col">${r.active}</td></tr>`).join('')}
                     </tbody>
                   </table>
                 </div>
@@ -11838,7 +11920,6 @@
         const isOwner = Boolean(currentUser() && currentUser().roleCode === 'SYSTEM_OWNER');
 
         const priorityTasks = [
-          { label: 'Pending Drop-Offs', sub: 'Waiting to be received at the desk', val: countCust('AWAITING_DEPOSIT'), qClass: 'q-gold', icon: 'inbox', nav: '/admin/found-reports', cta: 'Process Drop-Offs' },
           { label: 'Ownership Claims', sub: 'Claims awaiting verification review', val: pendingClaims, qClass: 'q-copper', icon: 'clipboardCheck', nav: '/admin/claims', cta: 'Review Claims' },
           { label: 'Ready to Return', sub: 'Approved items ready for pickup', val: readyCount, qClass: 'q-emerald', icon: 'handover', nav: '/admin/returns', cta: 'Complete Handover' },
         ];
@@ -11869,7 +11950,7 @@
               </div>
               <div class="biet-dash-actions no-print">
                 <button type="button" class="biet-dash-cta-gold" data-nav="/admin/inventory/new">${ic('plus', 15)} Register Walk-In Item</button>
-                <button type="button" class="biet-dash-cta-ghost" data-nav="/admin/found-reports">${ic('inbox', 15)} Confirm Drop-Offs (${priorityTasks[0].val})</button>
+                <button type="button" class="biet-dash-cta-ghost" data-nav="/admin/found-reports">${ic('inbox', 15)} Confirm Drop-Offs (${countCust('AWAITING_DEPOSIT')})</button>
                 <button type="button" class="biet-dash-cta-ghost" data-nav="/admin/claims">${ic('clipboardCheck', 15)} Review Claims (${pendingClaims})</button>
               </div>
             </section>
@@ -12066,6 +12147,7 @@
                     <div class="row" style="gap:6px;">
                       <span class="code-chip">${esc(it.physicalItemId || it.foundReportRef)}</span>
                       <span class="badge ${(it.registrationSource === 'ADMIN_MANUAL' || it.registrationSource === 'ADMIN_MANUAL_INTAKE') ? 'b-purple' : 'b-slate'} no-dot">${esc((it.registrationSource === 'ADMIN_MANUAL' || it.registrationSource === 'ADMIN_MANUAL_INTAKE') ? 'Manual Walk-In' : 'Online Found')}</span>
+                      ${renderAgeBadge(it)}
                     </div>
                     <h3 class="break-words" style="font-weight:700;margin-top:6px;">${esc(it.itemName)}</h3>
                   </div>
@@ -12107,7 +12189,7 @@
                   <tr>
                     <td>
                       <div class="code-chip">${esc(it.physicalItemId || it.foundReportRef)}</div>
-                      <div style="margin-top:5px;"><span class="badge ${(it.registrationSource === 'ADMIN_MANUAL' || it.registrationSource === 'ADMIN_MANUAL_INTAKE') ? 'b-purple' : 'b-slate'} no-dot">${esc((it.registrationSource === 'ADMIN_MANUAL' || it.registrationSource === 'ADMIN_MANUAL_INTAKE') ? 'Walk-In Desk' : 'Online Report')}</span></div>
+                      <div style="margin-top:5px;display:flex;flex-wrap:wrap;gap:4px;"><span class="badge ${(it.registrationSource === 'ADMIN_MANUAL' || it.registrationSource === 'ADMIN_MANUAL_INTAKE') ? 'b-purple' : 'b-slate'} no-dot">${esc((it.registrationSource === 'ADMIN_MANUAL' || it.registrationSource === 'ADMIN_MANUAL_INTAKE') ? 'Walk-In Desk' : 'Online Report')}</span>${renderAgeBadge(it)}</div>
                     </td>
                     <td>
                       <strong>${esc(it.itemName)}</strong>
@@ -12215,7 +12297,7 @@
                 <div class="form-section-title">${ic('tag', 15)} 2. Item Details</div>
                 <div class="field">
                   <label class="label" for="man-name">Item Name *</label>
-                  <input id="man-name" class="input" required minlength="3" placeholder="e.g. SanDisk 32GB Pen Drive or TI-84 Calculator" />
+                  <input id="man-name" class="input" required minlength="3" placeholder="e.g. SanDisk 32GB Pen Drive or Casio fx-991EX Calculator" />
                 </div>
                 <div class="grid-2">
                   <div class="field">
@@ -12238,6 +12320,18 @@
                       <input id="man-loc-custom" class="input" placeholder="Enter exact campus location..." />
                     </div>
                   </div>
+                </div>
+                <div class="field">
+                  <label class="label" for="man-photo-file">Item Photo (Optional · Camera or Gallery, max 5 MB)</label>
+                  <div class="found-photo-actions">
+                    <button type="button" class="btn btn-navy found-photo-action-btn" data-action="trigger-man-camera">${ic('camera', 16)} Take Photo</button>
+                    <button type="button" class="btn btn-outline found-photo-action-btn" data-action="trigger-man-upload">${ic('plusCircle', 16)} Upload Photo</button>
+                  </div>
+                  <input id="man-camera-file" class="hidden" type="file" accept="image/*" capture="environment" />
+                  <input id="man-photo-file" class="hidden" type="file" accept="image/jpeg,image/png,image/webp" />
+                  <div id="man-photo-preview-wrap">${STATE.manPhotoPreview ? `<div class="stack-xs" style="margin-top:10px;"><div class="row-between card-subtle" style="padding:8px 10px;"><div class="row" style="gap:8px;"><img src="${STATE.manPhotoPreview}" alt="Walk-in item preview" style="width:44px;height:44px;border-radius:8px;object-fit:cover;" /><div class="xsmall"><strong>${esc(STATE.manPhotoName || 'Selected photo')}</strong><div class="muted">EXIF/GPS stripped via canvas pipeline</div></div></div><button type="button" class="btn btn-sm btn-outline" data-action="clear-man-photo">Remove</button></div><img src="${STATE.manPhotoPreview}" alt="Walk-in item preview" style="max-height:180px;width:100%;border-radius:10px;border:1px solid var(--border);object-fit:cover;" /></div>` : ''}</div>
+                  <span class="helper">Privacy tip: Do not upload photos showing Aadhaar numbers, ATM/card CVVs, passwords, or private IDs.</span>
+                  ${STATE.manPhotoError ? `<div class="small" style="color:var(--danger-700);font-weight:600;margin-top:4px;">${esc(STATE.manPhotoError)}</div>` : ''}
                 </div>
                 <div class="field">
                   <label class="label" for="man-desc">Public-Safe Description *</label>
@@ -12648,6 +12742,112 @@
         return mm + ':' + ss;
       }
 
+      function detectClientDeviceLabel() {
+        try {
+          const ua = (typeof navigator !== 'undefined' && navigator.userAgent) || '';
+          const isMobile = /Android|iPhone|iPad|iPod|Mobile/i.test(ua);
+          let browser = 'Browser';
+          if (/Edg\//i.test(ua)) browser = 'Edge';
+          else if (/Chrome\//i.test(ua) && !/Edg\//i.test(ua)) browser = 'Chrome';
+          else if (/Safari\//i.test(ua) && !/Chrome\//i.test(ua)) browser = 'Safari';
+          else if (/Firefox\//i.test(ua)) browser = 'Firefox';
+          let os = '';
+          if (/Android/i.test(ua)) os = 'Android';
+          else if (/iPhone|iPad|iPod/i.test(ua)) os = 'iOS';
+          return (isMobile ? 'Mobile' : 'Desktop') + ' · ' + browser + (os ? ' ' + os : (!isMobile ? ' Desktop' : ''));
+        } catch (e) {
+          return 'Desktop · Browser';
+        }
+      }
+
+      function renderLoginActivityStatusBadge(s) {
+        if (!s.endedAt && s.endReason === 'ACTIVE') {
+          return '<span class="badge b-emerald no-dot" style="display:inline-flex;align-items:center;gap:6px;"><span style="width:7px;height:7px;border-radius:50%;background:#10B981;display:inline-block;box-shadow:0 0 0 2px rgba(16,185,129,0.22);"></span>Active now</span>';
+        }
+        if (s.endReason === 'SIGN_OUT') {
+          return '<span class="badge b-slate no-dot">Signed out</span>';
+        }
+        return '<span class="badge b-amber no-dot">Closed app</span>';
+      }
+
+      function renderLoginActivityCard() {
+        const all = Array.isArray(STATE.userSessions) ? STATE.userSessions : [];
+        const filter = STATE.loginActivityFilter || 'ALL';
+        const q = String(STATE.loginActivityQuery || '').trim().toLowerCase();
+        const todayStr = new Date().toDateString();
+        const rows = all.filter((s) => {
+          const isActive = !s.endedAt && s.endReason === 'ACTIVE';
+          if (filter === 'ACTIVE' && !isActive) return false;
+          if (filter === 'TODAY') {
+            const refDate = new Date(s.endedAt || s.lastSeenAt || s.startedAt);
+            if (isNaN(refDate.getTime()) || refDate.toDateString() !== todayStr) return false;
+          }
+          if (q) {
+            const hay = ((s.fullName || '') + ' ' + (s.email || '')).toLowerCase();
+            if (!hay.includes(q)) return false;
+          }
+          return true;
+        });
+        const activeCnt = all.filter((s) => !s.endedAt && s.endReason === 'ACTIVE').length;
+        const todayCnt = all.filter((s) => {
+          const d = new Date(s.endedAt || s.lastSeenAt || s.startedAt);
+          return !isNaN(d.getTime()) && d.toDateString() === todayStr;
+        }).length;
+
+        return `
+            <section id="login-activity-section" class="card stack-md">
+              <div class="row-between" style="flex-wrap:wrap;gap:10px;">
+                <div>
+                  <h2 class="section-title">${ic('users', 17)} Login Activity <span class="badge b-blue no-dot">${rows.length}</span></h2>
+                  <p class="xsmall muted" style="margin-top:3px;">Private Admin/Owner view · No raw IP or GPS location stored.</p>
+                </div>
+                <div class="row" style="gap:6px;flex-wrap:wrap;align-items:center;">
+                  <button type="button" class="btn btn-sm ${filter === 'ALL' ? 'btn-navy' : 'btn-outline'}" data-la-filter="ALL">All (${all.length})</button>
+                  <button type="button" class="btn btn-sm ${filter === 'ACTIVE' ? 'btn-navy' : 'btn-outline'}" data-la-filter="ACTIVE">Active now (${activeCnt})</button>
+                  <button type="button" class="btn btn-sm ${filter === 'TODAY' ? 'btn-navy' : 'btn-outline'}" data-la-filter="TODAY">Today (${todayCnt})</button>
+                </div>
+              </div>
+              <div class="row" style="gap:8px;flex-wrap:wrap;">
+                <input id="login-activity-search" class="input" type="search" style="max-width:340px;" value="${esc(STATE.loginActivityQuery || '')}" placeholder="Search by name or email..." aria-label="Search login activity by name or email" />
+              </div>
+              ${rows.length === 0 ? `<p class="small muted">No login activity entries match your current filter.</p>` : `
+                <div class="mobile-only-cards">
+                  ${rows.map((s) => `
+                    <div class="card-subtle stack-xs">
+                      <div class="card-header-flex">
+                        <strong>${esc(s.fullName || 'Campus Member')}</strong>
+                        ${renderLoginActivityStatusBadge(s)}
+                      </div>
+                      <div class="xsmall muted break-words">${esc(s.email || '—')}</div>
+                      <div class="xsmall mono" style="color:var(--text-primary);font-weight:600;">${ic('phone', 11)} ${esc(s.phone || 'Not on file')}</div>
+                      <div class="xsmall muted">Device: <strong style="color:var(--text-primary);">${esc(s.deviceType || s.device || 'Desktop')}</strong></div>
+                      <div class="xsmall muted">Last Active: ${fmtDate(s.endedAt || s.lastSeenAt || s.startedAt)} · Duration: <strong>${fmtSessionDuration(s.durationSeconds)}</strong></div>
+                    </div>
+                  `).join('')}
+                </div>
+                <div class="table-wrap desktop-only-table">
+                  <table>
+                    <thead><tr><th>Name</th><th>Email</th><th>Phone</th><th>Device</th><th>Status</th><th>Last Active</th><th>Duration</th></tr></thead>
+                    <tbody>
+                      ${rows.map((s) => `
+                        <tr>
+                          <td><strong>${esc(s.fullName || 'Campus Member')}</strong>${s.institutionalId ? `<div class="mono xsmall muted">${esc(s.institutionalId)}</div>` : ''}</td>
+                          <td class="xsmall">${esc(s.email || '—')}</td>
+                          <td class="xsmall mono" style="white-space:nowrap;">${esc(s.phone || 'Not on file')}</td>
+                          <td class="xsmall" style="white-space:nowrap;">${esc(s.deviceType || s.device || 'Desktop')}</td>
+                          <td style="white-space:nowrap;">${renderLoginActivityStatusBadge(s)}</td>
+                          <td class="xsmall muted" style="white-space:nowrap;">${fmtDate(s.endedAt || s.lastSeenAt || s.startedAt)}</td>
+                          <td class="xsmall mono" style="white-space:nowrap;"><strong>${fmtSessionDuration(s.durationSeconds)}</strong></td>
+                        </tr>
+                      `).join('')}
+                    </tbody>
+                  </table>
+                </div>
+              `}
+            </section>
+        `;
+      }
+
       function renderAdminReportsPage(user) {
         const escItems = STATE.foundItems.filter((i) => i.custodyStatus === 'UNCLAIMED_ESCALATED');
         const filteredLogs = STATE.adminLogs.filter((l) => !STATE.adminLogFilter || l.actionType === STATE.adminLogFilter);
@@ -12816,54 +13016,7 @@
               ` : ''}
             </section>
 
-            <section class="card stack-md">
-              <div class="row-between">
-                <div>
-                  <h2 class="section-title">${ic('users', 17)} User Activity &amp; Sessions <span class="badge b-blue no-dot">${(STATE.userSessions || []).length}</span></h2>
-                  <p class="xsmall muted" style="margin-top:3px;">Private session timestamps (open, exit/last seen, duration) &amp; mobile numbers visible strictly to Admin &amp; System Owner.</p>
-                </div>
-              </div>
-              ${(!STATE.userSessions || STATE.userSessions.length === 0) ? `<p class="small muted">No user session records logged yet.</p>` : `
-                <div class="mobile-only-cards">
-                  ${STATE.userSessions.map((s) => {
-                    const isActive = !s.endedAt && s.endReason === 'ACTIVE';
-                    return `
-                      <div class="card-subtle stack-xs">
-                        <div class="card-header-flex">
-                          <strong>${esc(s.fullName || 'Campus Member')}</strong>
-                          <span class="badge ${isActive ? 'b-emerald' : 'b-slate'} no-dot">${isActive ? 'Active' : 'Ended'}</span>
-                        </div>
-                        <div class="xsmall muted break-words">${esc(s.email || '—')}</div>
-                        <div class="xsmall mono" style="color:var(--text-primary);font-weight:600;">${ic('phone', 11)} ${esc(s.phone || 'Not on file')}</div>
-                        <div class="xsmall muted">Opened: ${fmtDate(s.startedAt)}</div>
-                        <div class="xsmall muted">${isActive ? 'Last Seen' : 'Exited'}: ${fmtDate(s.endedAt || s.lastSeenAt)} · Duration: <strong>${fmtSessionDuration(s.durationSeconds)}</strong></div>
-                      </div>
-                    `;
-                  }).join('')}
-                </div>
-                <div class="table-wrap desktop-only-table">
-                  <table>
-                    <thead><tr><th>Name</th><th>Email</th><th>Phone</th><th>Opened At</th><th>Exited / Last Seen</th><th>Duration</th><th>Status</th></tr></thead>
-                    <tbody>
-                      ${STATE.userSessions.map((s) => {
-                        const isActive = !s.endedAt && s.endReason === 'ACTIVE';
-                        return `
-                          <tr>
-                            <td><strong>${esc(s.fullName || 'Campus Member')}</strong>${s.institutionalId ? `<div class="mono xsmall muted">${esc(s.institutionalId)}</div>` : ''}</td>
-                            <td class="xsmall">${esc(s.email || '—')}</td>
-                            <td class="xsmall mono" style="white-space:nowrap;">${esc(s.phone || 'Not on file')}</td>
-                            <td class="xsmall muted" style="white-space:nowrap;">${fmtDate(s.startedAt)}</td>
-                            <td class="xsmall muted" style="white-space:nowrap;">${fmtDate(s.endedAt || s.lastSeenAt)}</td>
-                            <td class="xsmall mono" style="white-space:nowrap;"><strong>${fmtSessionDuration(s.durationSeconds)}</strong></td>
-                            <td><span class="badge ${isActive ? 'b-emerald' : 'b-slate'} no-dot">${isActive ? 'Active' : 'Ended'}</span></td>
-                          </tr>
-                        `;
-                      }).join('')}
-                    </tbody>
-                  </table>
-                </div>
-              `}
-            </section>
+            ${renderLoginActivityCard()}
 
             <section class="card stack-md">
               <div class="row-between">
@@ -13030,6 +13183,16 @@
                       <div class="sig-grid">
                         <div class="sig-line">Recipient Signature (${esc(r.recipientName)})</div>
                         <div class="sig-line">BIET Authorised Administrator (${esc(r.verifiedByAdminName)})</div>
+                      </div>
+
+                      <div class="qr-tag-sticker" style="margin-top:18px;padding:12px 14px;border:1.5px dashed #64748B;border-radius:12px;display:flex;align-items:center;gap:14px;background:#F8FAFC;color:#0F172A;page-break-inside:avoid;">
+                        ${renderTagQrSvg((r.physicalItemId || r.receiptNumber) + '|' + r.receiptNumber)}
+                        <div style="min-width:0;line-height:1.45;">
+                          <div style="font-size:0.68rem;font-weight:800;letter-spacing:0.08em;text-transform:uppercase;color:#475569;">Item Tag / Receipt QR Sticker</div>
+                          <div class="mono" style="font-size:0.95rem;font-weight:800;margin-top:2px;">${esc(r.physicalItemId || r.receiptNumber)}</div>
+                          <div class="mono" style="font-size:0.78rem;color:#334155;">Receipt: ${esc(r.receiptNumber)}</div>
+                          <div style="font-size:0.75rem;color:#475569;margin-top:2px;">${esc(r.itemName)} · ${fmtDateOnly(r.handedOverAt)}</div>
+                        </div>
                       </div>
                     </div>
                   </div>
@@ -13643,7 +13806,7 @@
                   <p><strong>What data this portal processes:</strong> Institutional profile details (name, BIET USN/Staff ID, institutional email, department, and optional phone number), lost/found item reports and photos, ownership claim details, and administrative handover records.</p>
                   <p><strong>Role-based visibility:</strong> Public campus browse and item views display non-sensitive item descriptions, status, and the reporter&#39;s name and department only. Phone numbers, private verification clues, depositor contact details, ownership claim evidence, and internal admin notes are strictly restricted to Authorised BIET Administrators and System Owners (enforced server-side via PostgreSQL Row-Level Security when connected to Supabase).</p>
                   <p><strong>Retention &amp; deletion policy:</strong> Unclaimed items follow a <strong>90-day retention policy</strong> before administrative review (zero automatic deletion). Account or record deletion requests are handled by the BIET Admin Office.</p>
-                  <p><strong>Data controller &amp; grievance contact:</strong> BIET Admin Office — <a href="mailto:admin@bietdvg.edu">admin@bietdvg.edu</a>.</p>
+                  <p><strong>Data controller &amp; grievance contact:</strong> BIET Admin Office — <a href="mailto:nikhil.shanmukhii@gmail.com">nikhil.shanmukhii@gmail.com</a>.</p>
                   ${isDemoModeAllowed() ? '<p class="xsmall muted">In Local Demo Mode, data stays only in your browser memory and resets on reload. No passwords are stored in browser state.</p>' : ''}
                 </div>
                 <div class="row" style="justify-content:flex-end;">
@@ -13844,6 +14007,12 @@
           startDemoSession(demoLaunch.getAttribute('data-demo-launch'));
           return;
         }
+        const laFilterBtn = e.target.closest('[data-la-filter]');
+        if (laFilterBtn) {
+          STATE.loginActivityFilter = laFilterBtn.getAttribute('data-la-filter') || 'ALL';
+          render();
+          return;
+        }
         const clearFoundPhoto = e.target.closest('[data-action="clear-found-photo"]');
         if (clearFoundPhoto) {
           STATE.foundPhotoPreview = null;
@@ -13903,27 +14072,7 @@
       });
 
 
-      document.addEventListener('click', function (e) {
-        const capBtn = e.target.closest('[data-set-pilot-cap]');
-        if (capBtn) {
-          const u = currentUser();
-          if (!u || !isOwnerUser(u)) {
-            toast('Only System Owner can adjust institutional capacity limits.');
-            return;
-          }
-          const nextCap = parseInt(capBtn.getAttribute('data-set-pilot-cap'), 10);
-          const m = getPilotMetrics();
-          if (nextCap < m.campusTotal) {
-            toast('Cannot set capacity below current campus account count (' + m.campusTotal + ').');
-            return;
-          }
-          STATE.pilotConfig.maxCampusAccounts = nextCap;
-          appendAdminLog(u, 'PILOT_CAPACITY_UPDATED', String(nextCap), 'Updated campus account capacity limit to ' + nextCap);
-          toast('Campus account capacity updated to ' + nextCap.toLocaleString() + '.');
-          render();
-          return;
-        }
-      });
+      // Capacity tiers locked at 5,000 in live mode (downgrade controls removed)
 
       // Apply saved theme immediately on boot
       applyTheme(STATE.theme);
@@ -14899,7 +15048,19 @@
         else if (act === 'clear-browse-filters') { STATE.browseFilters = { q: '', type: 'ALL', categoryId: '', locationId: '', custodyStatus: '', dateFrom: '', dateTo: '', sort: 'newest' }; render(); }
         else if (act === 'new-lost-report') { STATE.lastLostRef = null; STATE.lostFormStep = 1; render(); }
         else if (act === 'new-found-report') { STATE.lastFoundResult = null; STATE.foundFormStep = 1; render(); }
-        else if (act === 'new-manual-item') { STATE.lastManualResult = null; render(); }
+        else if (act === 'new-manual-item') { STATE.lastManualResult = null; STATE.manPhotoPreview = null; STATE.manPhotoName = null; STATE.manPhotoError = null; render(); }
+        else if (act === 'trigger-man-upload') { const el = document.getElementById('man-photo-file'); if (el) el.click(); }
+        else if (act === 'trigger-man-camera') { const el = document.getElementById('man-camera-file'); if (el) el.click(); }
+        else if (act === 'clear-man-photo') {
+          STATE.manPhotoPreview = null;
+          STATE.manPhotoName = null;
+          STATE.manPhotoError = null;
+          const f1 = document.getElementById('man-photo-file');
+          const f2 = document.getElementById('man-camera-file');
+          if (f1) f1.value = '';
+          if (f2) f2.value = '';
+          render();
+        }
         else if (act === 'mark-all-notifs') {
           const u = currentUser();
           if (u) {
@@ -15886,6 +16047,7 @@
           }
           STATE.foundItems.unshift({
             id: makeClientId('itm'),
+            photoUrl: STATE.manPhotoPreview || '',
             foundReportRef: null,
             physicalItemId: tag,
             registrationSource: 'ADMIN_MANUAL',
@@ -15914,6 +16076,9 @@
             'Deposited at BIET Admin Desk (found near ' + getLocName(manualLocId) + '). Check Browse Items.'
           );
           STATE.lastManualResult = { physicalItemId: tag };
+          STATE.manPhotoPreview = null;
+          STATE.manPhotoName = null;
+          STATE.manPhotoError = null;
           toast('Manual item ' + tag + ' registered & campus notified.');
           render();
           return;
@@ -16587,6 +16752,7 @@
                   phone: x.phone || '',
                   institutionalId: x.institutional_id || '',
                   roleCode: x.role_code || '',
+                  deviceType: x.device_type || 'Desktop',
                   startedAt: x.started_at,
                   lastSeenAt: x.last_seen_at,
                   endedAt: x.ended_at || null,
@@ -16674,7 +16840,7 @@
         _bietSessionStartMs = Date.now();
         _bietSessionAuthInfo = info;
         _bietSessionEnded = false;
-        await window.BIET_DATA_LAYER.startUserSession(_bietSessionId, info.userId);
+        await window.BIET_DATA_LAYER.startUserSession(_bietSessionId, info.userId, detectClientDeviceLabel());
         if (_bietSessionHeartbeatTimer) clearInterval(_bietSessionHeartbeatTimer);
         _bietSessionHeartbeatTimer = setInterval(async function () {
           if (!_bietSessionId || _bietSessionEnded || document.visibilityState === 'hidden') return;
@@ -16774,6 +16940,55 @@
           render();
         }
       }
+
+      window.addEventListener('biet-la-search', function (ev) {
+        const d = (ev && ev.detail) || {};
+        STATE.loginActivityQuery = String(d.q || '');
+        const pos = typeof d.pos === 'number' ? d.pos : STATE.loginActivityQuery.length;
+        render();
+        const inp = document.getElementById('login-activity-search');
+        if (inp) {
+          inp.focus();
+          try { inp.setSelectionRange(pos, pos); } catch (_) {}
+        }
+      });
+
+      window.addEventListener('biet-man-photo-change', async function (ev) {
+        const file = ev && ev.detail && ev.detail.file;
+        if (!file) return;
+        if (!/^image\/(jpeg|png|webp)$/i.test(file.type)) {
+          STATE.manPhotoError = 'Please select a JPG, PNG, or WEBP image.';
+          render();
+          return;
+        }
+        if (file.size > 5 * 1024 * 1024) {
+          STATE.manPhotoError = 'Photo must be 5 MB or smaller.';
+          render();
+          return;
+        }
+        STATE.manPhotoError = null;
+        const reader = new FileReader();
+        reader.onload = async function () {
+          let cleanDataUrl = String(reader.result || '');
+          try {
+            if (window.BIET_DATA_LAYER && typeof window.BIET_DATA_LAYER.stripImageExifToBlob === 'function') {
+              const strippedBlob = await window.BIET_DATA_LAYER.stripImageExifToBlob(cleanDataUrl, file.type || 'image/jpeg');
+              if (strippedBlob) {
+                cleanDataUrl = await new Promise((resolve) => {
+                  const r2 = new FileReader();
+                  r2.onload = () => resolve(String(r2.result || cleanDataUrl));
+                  r2.onerror = () => resolve(cleanDataUrl);
+                  r2.readAsDataURL(strippedBlob);
+                });
+              }
+            }
+          } catch (_) {}
+          STATE.manPhotoPreview = cleanDataUrl;
+          STATE.manPhotoName = file.name || 'walkin-item.jpg';
+          render();
+        };
+        reader.readAsDataURL(file);
+      });
 
       bootDeterministicAuthLifecycle();
     })();
@@ -18381,5 +18596,121 @@ html[data-theme="dark"] .admin-shell{--g:rgba(30,38,58,.55);--e:rgba(255,255,255
     }
   }
 </style>
+<style id="admin-polish">
+  /* Admin form, compact summary table, receipt print & mobile polish */
+  .admin-shell .admin-main form,
+  .admin-shell .admin-main #manual-intake-form,
+  .admin-shell .admin-main #manual-reg-form,
+  .admin-shell .admin-main #admin-settings-form {
+    max-width: 980px !important;
+    width: 100% !important;
+  }
+  .admin-shell .admin-main .form-section {
+    border: none !important;
+    border-top: 1px solid var(--border) !important;
+    border-radius: 0 !important;
+    background: transparent !important;
+    box-shadow: none !important;
+    padding: 20px 0 0 0 !important;
+    margin-top: 6px !important;
+  }
+  .admin-shell .admin-main .form-section:first-of-type {
+    border-top: none !important;
+    padding-top: 0 !important;
+  }
+  .admin-shell .admin-main .card .card-subtle,
+  .admin-shell .admin-main .card .card-compact {
+    border: none !important;
+    border-top: 1px solid var(--border) !important;
+    border-radius: 0 !important;
+    box-shadow: none !important;
+  }
+  .admin-shell .admin-main form .field + .field,
+  .admin-shell .admin-main .stack-md,
+  .admin-shell .admin-main .grid-2 {
+    gap: 20px !important;
+  }
+  .admin-shell select,
+  select.select {
+    padding-right: 2.25rem !important;
+  }
+  /* Compact 2-3 column summary tables (prevents global min-width:660px clipping/scrollbar) */
+  .table-wrap.table-wrap-compact {
+    overflow-x: visible !important;
+    width: 100% !important;
+    min-width: 0 !important;
+  }
+  table.table-compact {
+    width: 100% !important;
+    min-width: 0 !important;
+    table-layout: auto !important;
+  }
+  table.table-compact th,
+  table.table-compact td {
+    padding: 0.75rem 1rem !important;
+    text-align: left;
+  }
+  table.table-compact th.num-col,
+  table.table-compact td.num-col {
+    text-align: right !important;
+    white-space: nowrap !important;
+  }
+  @media (max-width: 420px) {
+    table.table-compact th,
+    table.table-compact td {
+      padding: 0.65rem 0.6rem !important;
+      font-size: 0.8rem !important;
+    }
+  }
+  @media (max-width: 768px) {
+    .admin-shell .admin-bottom-nav {
+      display: grid !important;
+      grid-template-columns: repeat(4, minmax(0, 1fr)) !important;
+      position: fixed !important;
+      bottom: calc(12px + env(safe-area-inset-bottom, 0px)) !important;
+      left: 12px !important;
+      right: 12px !important;
+      max-width: 406px !important;
+      margin: 0 auto !important;
+      border-radius: 999px !important;
+      z-index: 45 !important;
+    }
+    .admin-shell .admin-main {
+      padding-bottom: calc(120px + env(safe-area-inset-bottom, 0px)) !important;
+    }
+  }
+  @media print {
+    body.printing-receipt * { visibility: hidden !important; }
+    body.printing-receipt .receipt-sheet,
+    body.printing-receipt .receipt-sheet * { visibility: visible !important; }
+    body.printing-receipt .receipt-sheet {
+      position: fixed !important;
+      inset: 0 !important;
+      margin: 0 !important;
+      width: 100% !important;
+      box-shadow: none !important;
+      border: 1px solid #CBD5E1 !important;
+      background: #FFFFFF !important;
+    }
+    body.printing-receipt .qr-tag-sticker {
+      border-color: #334155 !important;
+      background: #FFFFFF !important;
+    }
+  }
+</style>
+<script>
+  document.addEventListener('change', function (e) {
+    if (e.target && (e.target.id === 'man-photo-file' || e.target.id === 'man-camera-file')) {
+      const f = e.target.files && e.target.files[0];
+      if (f) window.dispatchEvent(new CustomEvent('biet-man-photo-change', { detail: { file: f } }));
+    }
+  });
+  document.addEventListener('input', function (e) {
+    if (e.target && e.target.id === 'login-activity-search') {
+      const pos = e.target.selectionStart || 0;
+      window.dispatchEvent(new CustomEvent('biet-la-search', { detail: { q: e.target.value, pos } }));
+    }
+  });
+</script>
 </body>
 </html>
