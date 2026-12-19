@@ -10067,8 +10067,8 @@
       // =========================================================================
       // 5. LOGIN SCREEN (Official BIET Crest + Light/Dark + 4 Demo Accounts Dropdown)
       // =========================================================================
-      const BIET_CREST_URI = "/assets/biet-crest.png";
-      const BIET_OFFICIAL_EMBLEM_URI = "/assets/biet-emblem.png";
+      const BIET_CREST_URI = "/assets/biet-logo.png";
+      const BIET_OFFICIAL_EMBLEM_URI = "/assets/biet-logo.png";
 
       function isValidBietIdentifier(val) {
         const v = String(val || '').trim();
@@ -10190,7 +10190,7 @@
           <div class="policy-page-shell">
             <header class="policy-topbar">
               <a href="${esc(backPath)}" data-nav="${esc(backPath)}" class="policy-brand">
-                <img src="${BIET_OFFICIAL_EMBLEM_URI}" alt="BIET Official Emblem" />
+                <img src="/assets/biet-logo.png" alt="BIET Davangere" style="width:38px;height:38px;object-fit:contain;padding:2px;border-radius:999px;background:#FFFFFF;border:1px solid rgba(15,23,42,0.08);flex-shrink:0;" />
                 <span>BIET Campus Connect</span>
               </a>
               <nav class="policy-tabs" aria-label="Policy Navigation">
@@ -10484,7 +10484,7 @@
                 <div class="header-inner">
                   ${isHome ? `
                     <div class="row-nowrap" style="gap:10px;min-width:0;flex:1;align-items:center;">
-                      <img src="${BIET_CREST_URI}" alt="BIET Crest" style="width:36px;height:36px;object-fit:contain;flex-shrink:0;" />
+                      <img src="/assets/biet-logo.png" alt="BIET Davangere" style="width:38px;height:38px;object-fit:contain;padding:2px;border-radius:999px;background:#FFFFFF;border:1px solid rgba(15,23,42,0.08);flex-shrink:0;" />
                       <div class="header-title" style="font-size:0.98rem;font-weight:800;color:var(--text-primary);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0;flex:1;">${esc(user.fullName)}</div>
                     </div>
                   ` : isRootTab ? `
@@ -11608,7 +11608,7 @@
                 <div class="header-inner">
                   ${isHome ? `
                     <div class="row-nowrap" style="gap:10px;min-width:0;flex:1;align-items:center;">
-                      <img src="${BIET_CREST_URI}" alt="BIET Crest" style="width:36px;height:36px;object-fit:contain;flex-shrink:0;" />
+                      <img src="/assets/biet-logo.png" alt="BIET Davangere" style="width:38px;height:38px;object-fit:contain;padding:2px;border-radius:999px;background:#FFFFFF;border:1px solid rgba(15,23,42,0.08);flex-shrink:0;" />
                       <div class="header-title" style="font-size:0.98rem;font-weight:800;color:var(--text-primary);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0;flex:1;">${esc(user.fullName)}</div>
                     </div>
                   ` : isRootTab ? `
@@ -11869,7 +11869,7 @@
           <aside class="admin-sidebar owner-sidebar no-print ${STATE.adminSidebarOpen ? 'open' : ''}">
             <div style="display:flex;align-items:center;justify-content:space-between;padding:16px 16px 14px;border-bottom:1px solid rgba(255,255,255,0.08);">
               <div class="row-nowrap" style="gap:10px;min-width:0;">
-                <div class="auth-emblem-badge"><img src="${BIET_OFFICIAL_EMBLEM_URI}" alt="BIET Official Emblem" /></div>
+                <img src="/assets/biet-logo.png" alt="BIET Davangere" style="width:38px;height:38px;object-fit:contain;padding:2px;border-radius:999px;background:#FFFFFF;border:1px solid rgba(15,23,42,0.08);flex-shrink:0;" />
                 <div style="min-width:0;">
                   <div style="font-weight:700;color:#fff;font-size:0.9rem;white-space:nowrap;">BIET Governance</div>
                   <span class="owner-role-tag">${ic('shield', 11)} System Owner</span>
@@ -12411,7 +12411,7 @@
           <aside class="admin-sidebar no-print ${STATE.adminSidebarOpen ? 'open' : ''}">
             <div style="display:flex;align-items:center;justify-content:space-between;padding:16px 16px 14px;border-bottom:1px solid rgba(255,255,255,0.08);">
               <div class="row-nowrap" style="gap:10px;min-width:0;">
-                <div class="auth-emblem-badge"><img src="${BIET_OFFICIAL_EMBLEM_URI}" alt="BIET Official Emblem" /></div>
+                <img src="/assets/biet-logo.png" alt="BIET Davangere" style="width:38px;height:38px;object-fit:contain;padding:2px;border-radius:999px;background:#FFFFFF;border:1px solid rgba(15,23,42,0.08);flex-shrink:0;" />
                 <div style="min-width:0;">
                   <div style="font-weight:700;color:#fff;font-size:0.92rem;white-space:nowrap;">BIET Admin Desk</div>
                   <div style="font-size:0.71rem;color:var(--gold-400);font-weight:600;">${user.roleCode === 'SYSTEM_OWNER' ? 'System Owner' : 'Administrator'}</div>
@@ -12468,7 +12468,7 @@
               <header class="admin-mobile-bar no-print" role="banner">
                 <div class="row-nowrap" style="gap:8px;min-width:0;flex:1;">
                   ${STATE.route === '/admin/inventory/new' ? `<button type="button" class="btn btn-sm btn-outline" data-action="nav-back" aria-label="Back">${ic('arrowLeft', 16)}</button>` : `<button type="button" class="btn btn-sm btn-outline" data-action="open-admin-sidebar" aria-label="Open admin sidebar">${ic('menu', 17)}</button>`}
-                  <div class="auth-emblem-badge" style="width:30px;height:30px;border-color:var(--border-strong);"><img src="${BIET_OFFICIAL_EMBLEM_URI}" alt="BIET Official Emblem" /></div>
+                  <img src="/assets/biet-logo.png" alt="BIET Davangere" style="width:38px;height:38px;object-fit:contain;padding:2px;border-radius:999px;background:#FFFFFF;border:1px solid rgba(15,23,42,0.08);flex-shrink:0;" />
                   <strong style="font-size:0.9rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">
                     <span class="show-xs-only">BIET</span>
                     <span class="hide-xs">BIET Lost &amp; Found — Admin</span>
