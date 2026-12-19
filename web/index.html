@@ -3,7 +3,8 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-  <meta name="theme-color" content="#141821" />
+  <meta name="theme-color" content="#0B1930" />
+  <link rel="manifest" href="/manifest.webmanifest" />
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='16' fill='%23141821'/%3E%3Crect x='8' y='8' width='48' height='48' rx='12' fill='%23F5B800'/%3E%3Ctext x='32' y='43' text-anchor='middle' font-family='Georgia,serif' font-size='32' font-weight='700' fill='%23141821'%3EB%3C/text%3E%3C/svg%3E" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -7635,6 +7636,49 @@
             }).catch(function () {});
           } catch (e) {}
         },
+        async savePushSubscription(subPayload) {
+          const c = client();
+          if (!c || !subPayload || !subPayload.endpoint) return { ok: false, error: 'Invalid subscription.' };
+          try {
+            const { data: authData } = await c.auth.getUser();
+            const authUid = authData && authData.user && authData.user.id;
+            if (!authUid) return { ok: false, error: 'Not signed in.' };
+            const { error } = await c.from('push_subscriptions').upsert({
+              user_id: subPayload.userId,
+              auth_uid: authUid,
+              endpoint: subPayload.endpoint,
+              p256dh: subPayload.p256dh,
+              auth: subPayload.auth,
+              user_agent_short: subPayload.userAgentShort || 'Browser',
+              updated_at: new Date().toISOString()
+            }, { onConflict: 'endpoint' });
+            return error ? { ok: false, error: error.message } : { ok: true };
+          } catch (err) {
+            return { ok: false, error: String(err && err.message ? err.message : err) };
+          }
+        },
+        async deletePushSubscription(endpoint) {
+          const c = client();
+          if (!c || !endpoint) return { ok: false };
+          try {
+            const { error } = await c.from('push_subscriptions').delete().eq('endpoint', endpoint);
+            return error ? { ok: false, error: error.message } : { ok: true };
+          } catch (err) {
+            return { ok: false, error: String(err && err.message ? err.message : err) };
+          }
+        },
+        async sendPushEvent(eventType, payload) {
+          const c = client();
+          if (!c) return { ok: false, mode: 'demo' };
+          try {
+            const { data, error } = await c.functions.invoke('send-push', {
+              body: Object.assign({ event_type: eventType }, payload || {})
+            });
+            return error ? { ok: false, error: error.message } : { ok: true, data: data };
+          } catch (_err) {
+            return { ok: false };
+          }
+        },
         async invokeEdgeFunction(fnName, payload) {
           const c = client();
           if (!c) return { ok: false, mode: 'demo', reason: 'Edge Functions require Live Supabase mode.' };
@@ -8321,6 +8365,10 @@
           manPhotoError: null,
           loginActivityFilter: 'ALL',
           loginActivityQuery: '',
+          pushEnabled: false,
+          pushChecked: false,
+          pushBusy: false,
+          pushBannerDismissed: (function(){ try { return localStorage.getItem('biet_push_banner_dismissed') === '1'; } catch(e){ return false; } })(),
           userSessions: [],
           phonePromptOpen: false,
           phonePromptError: '',
@@ -8473,6 +8521,171 @@
         } catch (e) {
           return iso;
         }
+      }
+
+      const BIET_VAPID_PUBLIC_KEY = 'BC6mFScmWHR8r3G7Zp9lvgquZT4k5cew2Bddu-yTraKly7koNVPmg4akiiWGTsTmyK14L54K1KR_nHQNxrn6KkY';
+
+      function urlBase64ToUint8Array(base64String) {
+        const padding = '='.repeat((4 - (base64String.length % 4)) % 4);
+        const base64 = (base64String + padding).replace(/-/g, '+').replace(/_/g, '/');
+        const rawData = atob(base64);
+        const outputArray = new Uint8Array(rawData.length);
+        for (let i = 0; i < rawData.length; ++i) outputArray[i] = rawData.charCodeAt(i);
+        return outputArray;
+      }
+
+      function isPushSupported() {
+        return typeof window !== 'undefined' && 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
+      }
+
+      function isIosNonStandalone() {
+        if (typeof navigator === 'undefined') return false;
+        const isIos = /iPad|iPhone|iPod/.test(navigator.userAgent) && !window.MSStream;
+        const isStandalone = (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches) || navigator.standalone === true;
+        return isIos && !isStandalone;
+      }
+
+      async function syncPushSubscriptionState() {
+        if (!isPushSupported()) {
+          STATE.pushEnabled = false;
+          STATE.pushChecked = true;
+          return;
+        }
+        try {
+          const reg = await navigator.serviceWorker.getRegistration('/sw.js');
+          const sub = reg ? await reg.pushManager.getSubscription() : null;
+          STATE.pushEnabled = Boolean(sub);
+        } catch (_e) {
+          STATE.pushEnabled = false;
+        }
+        STATE.pushChecked = true;
+      }
+
+      async function enableBackgroundPushAlerts(user) {
+        if (!user || !window.BIET_DATA_LAYER || !window.BIET_DATA_LAYER.isLive()) {
+          toast('Background alerts activate in live production mode.');
+          return;
+        }
+        if (isIosNonStandalone()) {
+          toast('On iPhone, tap Share → Add to Home Screen to enable alerts.');
+          return;
+        }
+        if (!isPushSupported()) {
+          toast('Background push alerts are not supported in this browser.');
+          return;
+        }
+        STATE.pushBusy = true;
+        render();
+        try {
+          const reg = await navigator.serviceWorker.register('/sw.js', { scope: '/' });
+          await navigator.serviceWorker.ready;
+          const perm = await Notification.requestPermission();
+          if (perm !== 'granted') {
+            STATE.pushBusy = false;
+            toast('Notification permission was not granted.');
+            render();
+            return;
+          }
+          let sub = await reg.pushManager.getSubscription();
+          if (!sub) {
+            sub = await reg.pushManager.subscribe({
+              userVisibleOnly: true,
+              applicationServerKey: urlBase64ToUint8Array(BIET_VAPID_PUBLIC_KEY)
+            });
+          }
+          const json = sub.toJSON();
+          const saveRes = await window.BIET_DATA_LAYER.savePushSubscription({
+            userId: user.id,
+            endpoint: json.endpoint,
+            p256dh: json.keys && json.keys.p256dh,
+            auth: json.keys && json.keys.auth,
+            userAgentShort: typeof detectClientDeviceLabel === 'function' ? detectClientDeviceLabel() : 'Browser'
+          });
+          if (!saveRes || !saveRes.ok) {
+            toast('Could not save push subscription: ' + ((saveRes && saveRes.error) || 'Please retry.'));
+          } else {
+            STATE.pushEnabled = true;
+            STATE.pushBannerDismissed = true;
+            try { localStorage.setItem('biet_push_banner_dismissed', '1'); } catch (_e) {}
+            toast('Background alerts enabled! You will be notified even when the tab is closed.');
+          }
+        } catch (err) {
+          toast('Could not enable alerts: ' + String(err && err.message ? err.message : err));
+        } finally {
+          STATE.pushBusy = false;
+          render();
+        }
+      }
+
+      async function disableBackgroundPushAlerts() {
+        STATE.pushBusy = true;
+        render();
+        try {
+          if (isPushSupported()) {
+            const reg = await navigator.serviceWorker.getRegistration('/sw.js');
+            const sub = reg ? await reg.pushManager.getSubscription() : null;
+            if (sub) {
+              const ep = sub.endpoint;
+              await sub.unsubscribe().catch(() => {});
+              if (window.BIET_DATA_LAYER && window.BIET_DATA_LAYER.isLive()) {
+                await window.BIET_DATA_LAYER.deletePushSubscription(ep);
+              }
+            }
+          }
+          STATE.pushEnabled = false;
+          toast('Background alerts disabled for this device.');
+        } catch (_err) {
+          toast('Could not disable alerts cleanly.');
+        } finally {
+          STATE.pushBusy = false;
+          render();
+        }
+      }
+
+      function renderPushOptInBanner() {
+        const isLive = window.BIET_DATA_LAYER && window.BIET_DATA_LAYER.isLive();
+        if (!isLive || STATE.pushEnabled || STATE.pushBannerDismissed) return '';
+        if (typeof Notification !== 'undefined' && Notification.permission === 'denied') return '';
+        return `
+          <div class="banner banner-blue no-print" style="margin-bottom:14px;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;">
+            <div class="row" style="gap:9px;min-width:0;flex:1;">
+              ${ic('bell', 16)}
+              <div class="small" style="line-height:1.4;">
+                <strong>Get background alerts</strong> for new claims, found drop-offs, and handover updates even when this tab is closed.
+                ${isIosNonStandalone() ? '<div class="xsmall muted" style="margin-top:2px;">On iPhone, tap Share → Add to Home Screen to enable alerts.</div>' : ''}
+              </div>
+            </div>
+            <div class="row" style="gap:6px;flex-shrink:0;">
+              ${!isIosNonStandalone() ? `<button type="button" class="btn btn-sm btn-navy" data-action="enable-push-alerts" ${STATE.pushBusy ? 'disabled' : ''}>${STATE.pushBusy ? 'Enabling...' : 'Enable Alerts'}</button>` : ''}
+              <button type="button" class="btn btn-sm btn-ghost" data-action="dismiss-push-banner" aria-label="Dismiss alert prompt">Later</button>
+            </div>
+          </div>
+        `;
+      }
+
+      function renderPushProfileCard() {
+        const iosHint = isIosNonStandalone();
+        const supported = isPushSupported();
+        const denied = supported && Notification.permission === 'denied';
+        return `
+          <div class="card stack-sm">
+            <div class="row-between" style="flex-wrap:wrap;gap:10px;">
+              <div>
+                <h2 class="section-title">${ic('bell', 17)} Enable Background Alerts</h2>
+                <p class="xsmall muted" style="margin-top:3px;">Receive instant push alerts when claims are submitted, items await drop-off, or handovers are approved — even when this tab is closed.</p>
+              </div>
+              <span class="badge ${STATE.pushEnabled ? 'b-emerald' : 'b-slate'} no-dot">${STATE.pushEnabled ? 'Enabled' : 'Off'}</span>
+            </div>
+            ${iosHint ? `<p class="xsmall" style="color:var(--warning-700);font-weight:600;">On iPhone, tap Share → Add to Home Screen to enable alerts.</p>` : ''}
+            ${denied ? `<p class="xsmall" style="color:var(--danger-700);font-weight:600;">Notifications are blocked in browser settings. Allow notifications for this site to turn them on.</p>` : ''}
+            <div class="row" style="gap:8px;flex-wrap:wrap;">
+              ${STATE.pushEnabled
+                ? `<button type="button" class="btn btn-outline btn-sm" data-action="disable-push-alerts" ${STATE.pushBusy ? 'disabled' : ''}>${STATE.pushBusy ? 'Disabling...' : 'Disable Background Alerts'}</button>`
+                : `<button type="button" class="btn btn-navy btn-sm" data-action="enable-push-alerts" ${(STATE.pushBusy || (!supported && !iosHint) || denied) ? 'disabled' : ''}>${STATE.pushBusy ? 'Enabling...' : 'Enable Background Alerts'}</button>`
+              }
+            </div>
+          </div>
+        `;
       }
 
       function fmtDateOnly(iso) {
@@ -10005,7 +10218,7 @@
                 </div>
               </header>
 
-              <main id="main-content" tabindex="-1" class="student-main" style="padding-top:8px;">${contentHtml}</main>
+              <main id="main-content" tabindex="-1" class="student-main" style="padding-top:8px;">${renderPushOptInBanner()}${contentHtml}</main>
 
               <nav class="mobile-bottom-nav no-print" aria-label="Bottom Navigation">
                 <div class="cc-pill-dock">
@@ -10928,6 +11141,8 @@
                 </div>
               `;
             })()}
+
+            ${renderPushProfileCard()}
 
             <div class="card stack-md">
               <div class="row-between" style="flex-wrap:wrap;gap:8px;">
@@ -11893,7 +12108,7 @@
                   </button>
                 </div>
               </div>
-              <main id="main-content" tabindex="-1" class="admin-main">${contentHtml}</main>
+              <main id="main-content" tabindex="-1" class="admin-main">${renderPushOptInBanner()}${contentHtml}</main>
               <nav class="admin-bottom-nav no-print" aria-label="Mobile Admin Navigation">
                 ${adminBottomTabs.map((t) => {
                   const act = STATE.route === t.path;
@@ -14697,6 +14912,15 @@
               clm.claimStatus = nextStatus;
               if (nextStatus === 'VERIFICATION_PENDING') it.custodyStatus = 'READY_FOR_COLLECTION';
               toast('Claim ' + clm.claimRef + ' transitioned to ' + nextStatus + ' on server.');
+              if (['VERIFICATION_PENDING', 'REJECTED', 'INFO_REQUESTED'].includes(nextStatus)) {
+                window.BIET_DATA_LAYER.sendPushEvent('CLAIM_STATUS', {
+                  claim_id: clm.id,
+                  target_user_id: clm.claimantId,
+                  title: nextStatus === 'VERIFICATION_PENDING' ? 'Claim Approved — Ready for Pickup' : (nextStatus === 'REJECTED' ? 'Claim Decision Updated' : 'More Info Needed on Claim'),
+                  body: clm.claimRef + ' is now ' + nextStatus.replace(/_/g, ' ') + '.',
+                  url: '#/my-activity'
+                });
+              }
               render();
             });
             return;
@@ -14934,6 +15158,13 @@
         else if (act === 'toggle-demo-menu') { STATE.demoMenuOpen = !STATE.demoMenuOpen; render(); }
         else if (act === 'open-feedback') { STATE.feedbackModalOpen = true; renderModals(); }
         else if (act === 'open-privacy-notice') { STATE.privacyModalOpen = true; renderModals(); }
+        else if (act === 'enable-push-alerts') { const u = currentUser(); if (u) enableBackgroundPushAlerts(u); }
+        else if (act === 'disable-push-alerts') { disableBackgroundPushAlerts(); }
+        else if (act === 'dismiss-push-banner') {
+          STATE.pushBannerDismissed = true;
+          try { localStorage.setItem('biet_push_banner_dismissed', '1'); } catch (_e) {}
+          render();
+        }
         else if (act === 'open-found-camera') {
           STATE.cameraError = null;
           if (navigator.mediaDevices && typeof navigator.mediaDevices.getUserMedia === 'function') {
@@ -15844,6 +16075,11 @@
               STATE.lastFoundResult = { reportRef: ref };
               STATE.foundPhotoPreview = null; STATE.foundPhotoName = null; STATE.foundPhotoError = null; STATE.foundFormStep = 1; STATE.isSubmitting = false;
               toast('Found report ' + ref + ' saved to campus database.');
+              window.BIET_DATA_LAYER.sendPushEvent('NEW_FOUND_PENDING', {
+                title: 'New Found Item Pending Drop-Off',
+                body: itemName + ' (' + ref + ') is waiting for physical drop-off at the Admin Desk.',
+                url: '#/admin/found-reports'
+              });
               render();
             }, () => {
               STATE.isSubmitting = false;
@@ -15915,6 +16151,11 @@
               STATE.claimEvidenceDraft = null;
               STATE.claimEvidenceError = null;
               toast('Ownership claim ' + ref + ' saved to campus database.');
+              window.BIET_DATA_LAYER.sendPushEvent('NEW_CLAIM', {
+                title: 'New Ownership Claim Submitted',
+                body: u.fullName + ' submitted claim ' + ref + ' awaiting review.',
+                url: '#/admin/claims'
+              });
               render();
             });
             return;
@@ -16159,6 +16400,13 @@
               it.reportStatus = 'CLOSED';
               STATE.handoverModalClaimId = null;
               toast('Physical handover recorded on server. Receipt ' + rcptNo + ' issued.');
+              window.BIET_DATA_LAYER.sendPushEvent('CLAIM_STATUS', {
+                claim_id: clm.id,
+                target_user_id: clm.claimantId,
+                title: 'Item Returned — Receipt Ready',
+                body: 'Handover completed for ' + clm.claimRef + '. Receipt ' + rcptNo + ' is ready.',
+                url: '#/my-activity'
+              });
               render();
             });
             return;
@@ -16783,6 +17031,9 @@
             render();
             if (typeof startAppSessionTracking === 'function') {
               startAppSessionTracking();
+            }
+            if (typeof syncPushSubscriptionState === 'function') {
+              syncPushSubscriptionState().then(() => { if (STATE.route === '/profile') render(); });
             }
             if (!_bietRealtimeStarted && window.BIET_DATA_LAYER && window.BIET_DATA_LAYER.isLive() && typeof window.BIET_DATA_LAYER.subscribeRealtime === 'function') {
               const subRes = window.BIET_DATA_LAYER.subscribeRealtime(function (table, payload) {
