@@ -7483,7 +7483,11 @@
             'biet_moderate_feedback',
             'biet_mark_notifications_read',
             'biet_admin_set_user_status',
-            'biet_admin_manual_register_item'
+            'biet_admin_manual_register_item',
+            'biet_soft_delete_report',
+            'biet_restore_report',
+            'biet_list_archived_reports',
+            'biet_admin_delete_and_suspend'
           ];
           if (!ALLOWED_RPCS.includes(rpcName)) return { ok: false, error: 'Unrecognized server transition RPC.' };
           const { data, error } = await c.rpc(rpcName, params || {});
@@ -8398,6 +8402,12 @@
           phonePromptOpen: false,
           phonePromptError: '',
           phonePromptSaving: false,
+          profilePhoneSaving: false,
+          profilePhoneError: '',
+          profilePhoneMsg: '',
+          archivedFoundItems: [],
+          archivedLostReports: [],
+          adminInvTab: 'active',
 
           reminderDispatches: [
             { id: 'rd-1', itemName: 'Kingston 64GB Metal USB Flash Drive', physicalItemId: 'BIET-PHY-2026-00004', reminderName: '30-Day Admin Escalation Notice', daysUnclaimed: 34, dispatchedAt: daysAgo(4), notes: 'Flagged for manual Admin review; zero items auto-disposed.' },
@@ -8431,6 +8441,12 @@
         STATE.phonePromptOpen = false;
         STATE.phonePromptError = '';
         STATE.phonePromptSaving = false;
+        STATE.profilePhoneSaving = false;
+        STATE.profilePhoneError = '';
+        STATE.profilePhoneMsg = '';
+        STATE.archivedFoundItems = [];
+        STATE.archivedLostReports = [];
+        STATE.adminInvTab = 'active';
         STATE.backups = [];
       }
 
@@ -8804,6 +8820,212 @@
           el.classList.add('is-leaving');
           setTimeout(() => { el.remove(); }, 200);
         }, 3200);
+      }
+
+      function toastWithUndo(msg, onUndo, durationMs) {
+        const ms = durationMs || 8000;
+        const lr = document.getElementById('live-region');
+        if (lr) lr.textContent = String(msg || '');
+        const host = document.getElementById('toast-root');
+        if (!host) return;
+        while (host.children.length >= 3) host.firstElementChild.remove();
+        const el = document.createElement('div');
+        el.className = 'toast';
+        el.style.cssText = 'display:flex;align-items:center;gap:10px;justify-content:space-between;';
+        const span = document.createElement('span');
+        span.textContent = msg;
+        el.appendChild(span);
+        if (typeof onUndo === 'function') {
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.textContent = 'Undo';
+          btn.style.cssText = 'border:1px solid #E5AE2B;background:#E5AE2B;color:#0B1930;font-weight:700;border-radius:999px;padding:3px 10px;cursor:pointer;flex-shrink:0;font-size:0.76rem;';
+          btn.addEventListener('click', function () {
+            el.remove();
+            onUndo();
+          });
+          el.appendChild(btn);
+        }
+        host.appendChild(el);
+        setTimeout(() => {
+          if (!el.parentNode) return;
+          el.classList.add('is-leaving');
+          setTimeout(() => { el.remove(); }, 200);
+        }, ms);
+      }
+
+      function normalizeIndianMobile(raw) {
+        let digits = String(raw || '').replace(/\D/g, '');
+        if (digits.length === 12 && digits.startsWith('91')) digits = digits.slice(2);
+        else if (digits.length === 11 && digits.startsWith('0')) digits = digits.slice(1);
+        else if (digits.length > 10) digits = digits.slice(0, 10);
+        return digits;
+      }
+
+      function validateIndianMobile(raw) {
+        const clean = normalizeIndianMobile(raw);
+        if (!/^[6-9][0-9]{9}$/.test(clean)) {
+          return { ok: false, clean, error: 'Enter a valid 10-digit Indian mobile number starting with 6, 7, 8, or 9.' };
+        }
+        if (/^(\d)\1{9}$/.test(clean) || ['1234567890', '9876543210', '6789012345', '9012345678'].includes(clean)) {
+          return { ok: false, clean, error: 'Please enter a real mobile number (repeating or sequential digits are not allowed).' };
+        }
+        return { ok: true, clean };
+      }
+
+      function formatPhonePreviewText(raw) {
+        const d = normalizeIndianMobile(raw);
+        if (!d) return '';
+        return 'Double-check: +91 ' + d.slice(0, 5) + (d.length > 5 ? ' ' + d.slice(5, 10) : '');
+      }
+
+      function formatPhoneDisplay(raw) {
+        const d = normalizeIndianMobile(raw);
+        if (!d) return 'Not set';
+        return '+91 ' + d.slice(0, 5) + (d.length > 5 ? ' ' + d.slice(5, 10) : '');
+      }
+
+      async function loadArchivedReports(shouldRender) {
+        if (!window.BIET_DATA_LAYER || !window.BIET_DATA_LAYER.isLive()) return;
+        try {
+          const res = await window.BIET_DATA_LAYER.invokePrivilegedTransition('biet_list_archived_reports', {});
+          if (res && res.ok && res.data) {
+            STATE.archivedFoundItems = Array.isArray(res.data.found_items) ? res.data.found_items : [];
+            STATE.archivedLostReports = Array.isArray(res.data.lost_reports) ? res.data.lost_reports : [];
+            if (shouldRender) render();
+          }
+        } catch (_err) {}
+      }
+
+      function canDeleteAndSuspendTarget(user, ownerUserId) {
+        if (!user || !(isAdminUser(user) || isOwnerUser(user))) return false;
+        if (!ownerUserId || ownerUserId === user.id) return false;
+        const target = STATE.users.find((x) => x.id === ownerUserId);
+        if (target && target.roleCode === 'SYSTEM_OWNER') return false;
+        return true;
+      }
+
+      function renderTrashListHtml() {
+        const arch = [
+          ...(STATE.archivedFoundItems || []).map((x) => ({ kind: 'FOUND', id: x.id, ref: x.physical_item_id || x.found_report_ref || 'FOUND', name: x.item_name, desc: x.public_description || '', ts: x.updated_at || x.created_at })),
+          ...(STATE.archivedLostReports || []).map((x) => ({ kind: 'LOST', id: x.id, ref: x.report_ref || 'LOST', name: x.item_name, desc: x.description || '', ts: x.updated_at || x.created_at })),
+        ].sort((a, b) => new Date(b.ts) - new Date(a.ts));
+        if (arch.length === 0) {
+          return '<div class="empty-state"><div class="empty-state-ic">' + ic('box', 20) + '</div><p>No deleted reports in Trash.</p></div>';
+        }
+        return arch.map((a) => `
+          <div class="card stack-xs">
+            <div class="card-header-flex" style="flex-wrap:wrap;gap:8px;">
+              <div style="min-width:0;flex:1;">
+                <div class="row" style="gap:6px;flex-wrap:wrap;">
+                  <span class="badge ${a.kind === 'FOUND' ? 'b-amber' : 'b-blue'} no-dot">${a.kind}</span>
+                  <span class="code-chip">${esc(a.ref)}</span>
+                  <span class="xsmall muted">${fmtDate(a.ts)}</span>
+                </div>
+                <h3 class="break-words" style="font-weight:700;font-size:0.98rem;margin-top:6px;">${esc(a.name)}</h3>
+              </div>
+              <button type="button" class="btn btn-sm btn-navy" data-restore-kind="${a.kind}" data-restore-id="${esc(a.id)}" data-restore-label="${esc(a.name)}">Restore</button>
+            </div>
+            <p class="small muted break-words">${esc(a.desc)}</p>
+          </div>
+        `).join('');
+      }
+
+      function runSoftDeleteReport(kind, id, label) {
+        const isLive = window.BIET_DATA_LAYER && window.BIET_DATA_LAYER.isLive();
+        if (isLive) {
+          persistLiveMutation('soft-del-' + kind + '-' + id, () => window.BIET_DATA_LAYER.invokePrivilegedTransition('biet_soft_delete_report', {
+            p_kind: kind,
+            p_id: id
+          }), () => {
+            if (kind === 'FOUND') {
+              const idx = STATE.foundItems.findIndex((x) => x.id === id);
+              if (idx >= 0) {
+                const it = STATE.foundItems[idx];
+                it.reportStatus = 'ARCHIVED';
+                STATE.archivedFoundItems.unshift({ id: it.id, kind: 'FOUND', found_report_ref: it.foundReportRef, physical_item_id: it.physicalItemId, item_name: it.itemName, public_description: it.publicDescription, custody_status: it.custodyStatus, report_status: 'ARCHIVED', found_at: it.foundAt, updated_at: new Date().toISOString() });
+                STATE.foundItems.splice(idx, 1);
+              }
+            } else {
+              const idx = STATE.lostReports.findIndex((x) => x.id === id);
+              if (idx >= 0) {
+                const r = STATE.lostReports[idx];
+                r.reportStatus = 'ARCHIVED';
+                STATE.archivedLostReports.unshift({ id: r.id, kind: 'LOST', report_ref: r.reportRef, item_name: r.itemName, description: r.description, report_status: 'ARCHIVED', lost_at: r.lostAt, updated_at: new Date().toISOString() });
+                STATE.lostReports.splice(idx, 1);
+              }
+            }
+            if (STATE.route.startsWith('/items/') && STATE.selectedBrowseItemId === id) {
+              STATE.route = '/browse';
+              syncHash('/browse');
+            }
+            render();
+            toastWithUndo('Moved "' + (label || 'report') + '" to Deleted.', () => runRestoreReport(kind, id, label), 8000);
+          });
+          return;
+        }
+        if (kind === 'FOUND') {
+          const idx = STATE.foundItems.findIndex((x) => x.id === id);
+          if (idx >= 0) {
+            const it = STATE.foundItems[idx];
+            it.reportStatus = 'ARCHIVED';
+            STATE.archivedFoundItems.unshift({ id: it.id, kind: 'FOUND', found_report_ref: it.foundReportRef, physical_item_id: it.physicalItemId, item_name: it.itemName, public_description: it.publicDescription, custody_status: it.custodyStatus, report_status: 'ARCHIVED', found_at: it.foundAt, updated_at: new Date().toISOString() });
+            STATE.foundItems.splice(idx, 1);
+          }
+        } else {
+          const idx = STATE.lostReports.findIndex((x) => x.id === id);
+          if (idx >= 0) {
+            const r = STATE.lostReports[idx];
+            r.reportStatus = 'ARCHIVED';
+            STATE.archivedLostReports.unshift({ id: r.id, kind: 'LOST', report_ref: r.reportRef, item_name: r.itemName, description: r.description, report_status: 'ARCHIVED', lost_at: r.lostAt, updated_at: new Date().toISOString() });
+            STATE.lostReports.splice(idx, 1);
+          }
+        }
+        render();
+        toastWithUndo('Moved "' + (label || 'report') + '" to Deleted (Demo).', () => runRestoreReport(kind, id, label), 8000);
+      }
+
+      function runRestoreReport(kind, id, label) {
+        const isLive = window.BIET_DATA_LAYER && window.BIET_DATA_LAYER.isLive();
+        if (isLive) {
+          persistLiveMutation('restore-' + kind + '-' + id, () => window.BIET_DATA_LAYER.invokePrivilegedTransition('biet_restore_report', {
+            p_kind: kind,
+            p_id: id
+          }), () => {
+            if (kind === 'FOUND') STATE.archivedFoundItems = STATE.archivedFoundItems.filter((x) => x.id !== id);
+            else STATE.archivedLostReports = STATE.archivedLostReports.filter((x) => x.id !== id);
+            toast('Restored "' + (label || 'report') + '".');
+            hydrateAuthenticatedLiveSession({ showToast: false });
+          });
+          return;
+        }
+        if (kind === 'FOUND') STATE.archivedFoundItems = STATE.archivedFoundItems.filter((x) => x.id !== id);
+        else STATE.archivedLostReports = STATE.archivedLostReports.filter((x) => x.id !== id);
+        toast('Restored "' + (label || 'report') + '" (Demo).');
+        render();
+      }
+
+      function runAdminDeleteAndSuspend(kind, id, label) {
+        if (!window.confirm('Delete "' + (label || 'this report') + '" AND suspend the reporter\'s account?\n\nThey will be blocked from submitting reports or claims, and their push alerts will be cleared.')) return;
+        if (window.BIET_DATA_LAYER && window.BIET_DATA_LAYER.isLive()) {
+          persistLiveMutation('del-susp-' + kind + '-' + id, () => window.BIET_DATA_LAYER.invokePrivilegedTransition('biet_admin_delete_and_suspend', {
+            p_kind: kind,
+            p_id: id,
+            p_reason: 'Spam or abusive report removed by Admin'
+          }), (res) => {
+            const suspUid = res && res.data && res.data.suspended_user_id;
+            if (suspUid) {
+              const target = STATE.users.find((x) => x.id === suspUid);
+              if (target) target.status = 'SUSPENDED';
+            }
+            if (kind === 'FOUND') STATE.foundItems = STATE.foundItems.filter((x) => x.id !== id);
+            else STATE.lostReports = STATE.lostReports.filter((x) => x.id !== id);
+            toast('Report archived and user suspended.');
+            hydrateAuthenticatedLiveSession({ showToast: false });
+          });
+          return;
+        }
+        toast('Delete & Suspend requires Live Supabase.');
       }
 
       function formatActionCode(code) {
@@ -9661,6 +9883,12 @@
         STATE.phonePromptOpen = false;
         STATE.phonePromptError = '';
         STATE.phonePromptSaving = false;
+        STATE.profilePhoneSaving = false;
+        STATE.profilePhoneError = '';
+        STATE.profilePhoneMsg = '';
+        STATE.archivedFoundItems = [];
+        STATE.archivedLostReports = [];
+        STATE.adminInvTab = 'active';
         STATE.backups = [];
         STATE.studentPreviewMode = false;
         STATE.studentPreviewReturnRoute = null;
@@ -10533,13 +10761,20 @@
                         <div class="meta-row">${ic('mapPin', 13)} <span><strong>Location:</strong> ${esc(p.locationName)}</span></div>
                         <div class="meta-row">${ic('clock', 13)} <span><strong>Date:</strong> ${fmtDateOnly(p.foundAt)} · <strong>Time:</strong> ${fmtTimeOnly(p.foundAt)}</span></div>
                       </div>
-                      <div class="row" style="gap:8px;">
+                      <div class="row" style="gap:8px;flex-wrap:wrap;">
                         <button type="button" class="btn btn-navy btn-sm" style="flex:1;" data-open-item="${esc(p.id)}">
                           Inspect &amp; Claim
                         </button>
                         <button type="button" class="btn btn-outline btn-sm" title="Flag spam or duplicate" aria-label="Flag spam or duplicate" data-open-flag-type="FOUND_ITEM" data-open-flag-id="${esc(p.id)}" data-open-flag-ref="${esc(p.physicalItemId || p.foundReportRef)}" data-open-flag-title="${esc(p.itemName)}">
                           ${ic('flag', 13)} Flag
                         </button>
+                        ${(() => {
+                          const cu = currentUser();
+                          const rawItem = STATE.foundItems.find((fi) => fi.id === p.id);
+                          if (!cu || !(isAdminUser(cu) || isOwnerUser(cu))) return '';
+                          return `<button type="button" class="btn btn-danger-outline btn-sm" data-soft-delete-kind="FOUND" data-soft-delete-id="${esc(p.id)}" data-soft-delete-label="${esc(p.itemName)}">Delete</button>`
+                            + (rawItem && canDeleteAndSuspendTarget(cu, rawItem.finderId) ? `<button type="button" class="btn btn-danger-outline btn-sm" data-del-suspend-kind="FOUND" data-del-suspend-id="${esc(p.id)}" data-del-suspend-label="${esc(p.itemName)}">Delete &amp; Suspend</button>` : '');
+                        })()}
                       </div>
                     </div>
                     </div>
@@ -10574,10 +10809,17 @@
                         <div class="meta-row">${ic('mapPin', 13)} <span>Last seen: ${esc(r.locationName)}</span></div>
                         <div class="meta-row">${ic('clock', 13)} <span>${fmtDate(r.lostAt)}</span></div>
                       </div>
-                      <div>
+                      <div class="row" style="gap:6px;flex-wrap:wrap;">
                         <button type="button" class="btn btn-outline btn-sm" data-open-flag-type="LOST_REPORT" data-open-flag-id="${esc(r.id)}" data-open-flag-ref="${esc(r.reportRef)}" data-open-flag-title="${esc(r.itemName)}">
                           ${ic('flag', 13)} Flag Spam / Duplicate
                         </button>
+                        ${(() => {
+                          const cu = currentUser();
+                          const rawRep = STATE.lostReports.find((lr) => lr.id === r.id);
+                          if (!cu || !(isAdminUser(cu) || isOwnerUser(cu))) return '';
+                          return `<button type="button" class="btn btn-danger-outline btn-sm" data-soft-delete-kind="LOST" data-soft-delete-id="${esc(r.id)}" data-soft-delete-label="${esc(r.itemName)}">Delete</button>`
+                            + (rawRep && canDeleteAndSuspendTarget(cu, rawRep.reporterId) ? `<button type="button" class="btn btn-danger-outline btn-sm" data-del-suspend-kind="LOST" data-del-suspend-id="${esc(r.id)}" data-del-suspend-label="${esc(r.itemName)}">Delete &amp; Suspend</button>` : '');
+                        })()}
                       </div>
                     </div>
                     </div>
@@ -10668,9 +10910,13 @@
 
         return `
           <div class="stack-lg">
-            <div class="row-between">
+            <div class="row-between" style="flex-wrap:wrap;gap:8px;">
               <button type="button" class="btn btn-sm btn-outline" data-nav="/browse">${ic('arrowLeft', 14)} Back to Browse Items</button>
-              <button type="button" class="btn btn-sm btn-outline" data-open-flag-type="FOUND_ITEM" data-open-flag-id="${esc(raw.id)}" data-open-flag-ref="${esc(pub.physicalItemId || pub.foundReportRef)}" data-open-flag-title="${esc(pub.itemName)}">${ic('flag', 14)} Flag Spam / Duplicate</button>
+              <div class="row" style="gap:6px;flex-wrap:wrap;">
+                <button type="button" class="btn btn-sm btn-outline" data-open-flag-type="FOUND_ITEM" data-open-flag-id="${esc(raw.id)}" data-open-flag-ref="${esc(pub.physicalItemId || pub.foundReportRef)}" data-open-flag-title="${esc(pub.itemName)}">${ic('flag', 14)} Flag Spam / Duplicate</button>
+                ${(isAdminUser(user) || isOwnerUser(user) || (raw.finderId === user.id && raw.custodyStatus === 'AWAITING_DEPOSIT')) ? `<button type="button" class="btn btn-sm btn-danger-outline" data-soft-delete-kind="FOUND" data-soft-delete-id="${esc(raw.id)}" data-soft-delete-label="${esc(pub.itemName)}">Delete</button>` : ''}
+                ${canDeleteAndSuspendTarget(user, raw.finderId) ? `<button type="button" class="btn btn-sm btn-danger-outline" data-del-suspend-kind="FOUND" data-del-suspend-id="${esc(raw.id)}" data-del-suspend-label="${esc(pub.itemName)}">Delete &amp; Suspend</button>` : ''}
+              </div>
             </div>
 
             <div class="grid-detail">
@@ -11039,6 +11285,7 @@
               <button type="button" class="tab-btn ${tab === 'lost' ? 'active' : ''}" data-activity-tab="lost">Lost Reports (${myLost.length})</button>
               <button type="button" class="tab-btn ${tab === 'found' ? 'active' : ''}" data-activity-tab="found">Found Reports (${myFound.length})</button>
               <button type="button" class="tab-btn ${tab === 'claims' ? 'active' : ''}" data-activity-tab="claims">My Claims (${myClaims.length})</button>
+              <button type="button" class="tab-btn ${tab === 'deleted' ? 'active' : ''}" data-activity-tab="deleted">Deleted (${(STATE.archivedFoundItems || []).length + (STATE.archivedLostReports || []).length})</button>
             </div>
 
             ${tab === 'lost' ? `
@@ -11058,9 +11305,10 @@
                       <span class="row-nowrap" style="gap:5px;">${ic('clock', 13)} ${fmtDate(r.lostAt)}</span>
                     </div>
                     ${['OPEN', 'FLAGGED', 'MATCHED_LINKED'].includes(r.reportStatus) ? `
-                      <div class="row" style="padding-top:8px;border-top:1px solid var(--border);">
+                      <div class="row" style="padding-top:8px;border-top:1px solid var(--border);flex-wrap:wrap;">
                         <button type="button" class="btn btn-sm btn-outline" data-edit-lost="${esc(r.id)}">Edit Report</button>
-                        <button type="button" class="btn btn-sm btn-danger-outline" data-confirm-action="withdraw-lost" data-confirm-id="${esc(r.id)}" data-confirm-label="${esc(r.reportRef + ' (' + r.itemName + ')')}">Withdraw Report</button>
+                        <button type="button" class="btn btn-sm btn-danger-outline" data-soft-delete-kind="LOST" data-soft-delete-id="${esc(r.id)}" data-soft-delete-label="${esc(r.reportRef + ' (' + r.itemName + ')')}">Delete</button>
+                        <button type="button" class="btn btn-sm btn-outline" data-confirm-action="withdraw-lost" data-confirm-id="${esc(r.id)}" data-confirm-label="${esc(r.reportRef + ' (' + r.itemName + ')')}">Withdraw</button>
                       </div>
                     ` : ''}
                   </div>
@@ -11091,9 +11339,10 @@
                         ${ic('inbox', 16)}
                         <div class="banner-body"><strong>Action Required:</strong> Please drop this item off at BIET Admin Office Reception so staff can confirm physical receipt.</div>
                       </div>
-                      <div class="row">
+                      <div class="row" style="flex-wrap:wrap;">
                         <button type="button" class="btn btn-sm btn-outline" data-edit-found="${esc(it.id)}">Edit Pre-Deposit Report</button>
-                        <button type="button" class="btn btn-sm btn-danger-outline" data-confirm-action="withdraw-found" data-confirm-id="${esc(it.id)}" data-confirm-label="${esc(it.foundReportRef + ' (' + it.itemName + ')')}">Withdraw Pre-Deposit Report</button>
+                        <button type="button" class="btn btn-sm btn-danger-outline" data-soft-delete-kind="FOUND" data-soft-delete-id="${esc(it.id)}" data-soft-delete-label="${esc(it.foundReportRef + ' (' + it.itemName + ')')}">Delete</button>
+                        <button type="button" class="btn btn-sm btn-outline" data-confirm-action="withdraw-found" data-confirm-id="${esc(it.id)}" data-confirm-label="${esc(it.foundReportRef + ' (' + it.itemName + ')')}">Withdraw</button>
                       </div>
                     ` : it.custodyStatus !== 'CANCELLED_NOT_DEPOSITED' ? `
                       <div class="xsmall muted row-nowrap" style="gap:6px;">${ic('lock', 13)} <span><strong>Received by Admin Office:</strong> Logged in safe custody. Contact the Admin Desk if you need any updates.</span></div>
@@ -11135,6 +11384,8 @@
                 }).join('')}
               </div>
             ` : ''}
+
+            ${tab === 'deleted' ? `<div class="stack-md">${renderTrashListHtml()}</div>` : ''}
           </div>
         `;
       }
@@ -11235,8 +11486,21 @@
                 <div class="card-subtle"><div class="xsmall muted">Department</div><strong class="small">${esc(user.department)}</strong></div>
                 <div class="card-subtle"><div class="xsmall muted">Account Status</div><span class="badge b-emerald">${esc(user.status)}</span></div>
                 <div class="card-subtle"><div class="xsmall muted">Email Address</div><strong class="small break-words">${esc(user.email)}</strong></div>
-                <div class="card-subtle"><div class="xsmall muted">Contact Phone</div><strong class="small">${esc(user.phone)}</strong></div>
+                <div class="card-subtle"><div class="xsmall muted">Contact Phone</div><strong class="small">${esc(formatPhoneDisplay(user.phone))}</strong></div>
               </div>
+              <form id="profile-phone-form" class="stack-xs" style="padding-top:12px;border-top:1px solid var(--border);" novalidate>
+                <label class="label" for="profile-phone-input">Update Mobile Number (Admin Desk only)</label>
+                <div class="row" style="gap:8px;flex-wrap:wrap;align-items:stretch;">
+                  <div class="biet-phone-input-group" style="flex:1;min-width:210px;">
+                    <span class="biet-phone-prefix" aria-hidden="true">+91</span>
+                    <input id="profile-phone-input" class="biet-phone-input" type="tel" inputmode="numeric" maxlength="10" autocomplete="tel-national" value="${esc(normalizeIndianMobile(user.phone || ''))}" placeholder="98765 43210" />
+                  </div>
+                  <button type="submit" class="btn btn-navy" style="min-height:50px;padding:0 18px;" ${STATE.profilePhoneSaving ? 'disabled' : ''}>${STATE.profilePhoneSaving ? 'Saving…' : 'Update Number'}</button>
+                </div>
+                <div id="profile-phone-preview" class="xsmall mono muted">${esc(formatPhonePreviewText(user.phone || ''))}</div>
+                ${STATE.profilePhoneError ? `<div class="xsmall" style="color:var(--danger-700);font-weight:600;">${esc(STATE.profilePhoneError)}</div>` : ''}
+                ${STATE.profilePhoneMsg ? `<div class="xsmall" style="color:var(--success-700);font-weight:600;">${esc(STATE.profilePhoneMsg)}</div>` : ''}
+              </form>
             </div>
 
             ${(() => {
@@ -12428,8 +12692,10 @@
                       <div class="row" style="gap:6px;flex-wrap:wrap;">
                         ${r.custodyStatus === 'AWAITING_DEPOSIT' ? `
                           <button type="button" class="btn btn-sm btn-amber" data-open-deposit="${esc(r.id)}">Confirm Receipt</button>
-                          <button type="button" class="btn btn-sm btn-danger-outline" data-cancel-deposit="${esc(r.id)}">Cancel (Not Deposited)</button>
+                          <button type="button" class="btn btn-sm btn-danger-outline" data-cancel-deposit="${esc(r.id)}">Not Deposited</button>
                         ` : `<button type="button" class="btn btn-sm btn-outline" data-open-history="${esc(r.id)}">Inspect Custody</button>`}
+                        <button type="button" class="btn btn-sm btn-danger-outline" data-soft-delete-kind="FOUND" data-soft-delete-id="${esc(r.id)}" data-soft-delete-label="${esc(r.itemName)}">Delete</button>
+                        ${canDeleteAndSuspendTarget(currentUser(), r.finderId) ? `<button type="button" class="btn btn-sm btn-danger-outline" data-del-suspend-kind="FOUND" data-del-suspend-id="${esc(r.id)}" data-del-suspend-label="${esc(r.itemName)}">Delete &amp; Suspend</button>` : ''}
                       </div>
                     </article>
                   `;
@@ -12479,12 +12745,14 @@
                           </td>
                           <td>${renderBadge(CUSTODY_BADGE, r.custodyStatus)}</td>
                           <td>
-                            ${r.custodyStatus === 'AWAITING_DEPOSIT' ? `
-                              <div class="row" style="gap:6px;">
+                            <div class="row" style="gap:6px;flex-wrap:wrap;">
+                              ${r.custodyStatus === 'AWAITING_DEPOSIT' ? `
                                 <button type="button" class="btn btn-sm btn-amber" data-open-deposit="${esc(r.id)}">Confirm Receipt</button>
                                 <button type="button" class="btn btn-sm btn-danger-outline" data-cancel-deposit="${esc(r.id)}">Not Deposited</button>
-                              </div>
-                            ` : `<button type="button" class="btn btn-sm btn-outline" data-open-history="${esc(r.id)}">Inspect Custody</button>`}
+                              ` : `<button type="button" class="btn btn-sm btn-outline" data-open-history="${esc(r.id)}">Inspect Custody</button>`}
+                              <button type="button" class="btn btn-sm btn-danger-outline" data-soft-delete-kind="FOUND" data-soft-delete-id="${esc(r.id)}" data-soft-delete-label="${esc(r.itemName)}">Delete</button>
+                              ${canDeleteAndSuspendTarget(currentUser(), r.finderId) ? `<button type="button" class="btn btn-sm btn-danger-outline" data-del-suspend-kind="FOUND" data-del-suspend-id="${esc(r.id)}" data-del-suspend-label="${esc(r.itemName)}">Delete &amp; Suspend</button>` : ''}
+                            </div>
                           </td>
                         </tr>
                       `;
@@ -12533,12 +12801,14 @@
                   <span class="code-chip">Bin: ${esc(getStorageCode(it.storageLocationId))}</span>
                   <span class="badge b-amber no-dot">${it.privateClues.length} private clue(s)</span>
                 </div>
-                <div class="row" style="gap:6px;">
+                <div class="row" style="gap:6px;flex-wrap:wrap;">
                   <button type="button" class="btn btn-sm btn-navy" data-open-history="${esc(it.id)}">Custody Ledger</button>
                   ${!['RETURNED', 'AWAITING_DEPOSIT', 'CANCELLED_NOT_DEPOSITED'].includes(it.custodyStatus) ? `
                     <button type="button" class="btn btn-sm btn-outline" data-open-move="${esc(it.id)}">Move Bin</button>
                     <button type="button" class="btn btn-sm btn-outline" data-open-clue="${esc(it.id)}">+ Clue</button>
                   ` : ''}
+                  <button type="button" class="btn btn-sm btn-danger-outline" data-soft-delete-kind="FOUND" data-soft-delete-id="${esc(it.id)}" data-soft-delete-label="${esc(it.itemName)}">Delete</button>
+                  ${canDeleteAndSuspendTarget(currentUser(), it.finderId) ? `<button type="button" class="btn btn-sm btn-danger-outline" data-del-suspend-kind="FOUND" data-del-suspend-id="${esc(it.id)}" data-del-suspend-label="${esc(it.itemName)}">Delete &amp; Suspend</button>` : ''}
                 </div>
               </article>
             `).join('')}
@@ -12574,12 +12844,14 @@
                     <td><span class="code-chip">${esc(getStorageCode(it.storageLocationId))}</span></td>
                     <td>${renderBadge(CUSTODY_BADGE, it.custodyStatus)}</td>
                     <td>
-                      <div class="row" style="gap:6px;">
+                      <div class="row" style="gap:6px;flex-wrap:wrap;">
                         <button type="button" class="btn btn-sm btn-navy" data-open-history="${esc(it.id)}">Ledger &amp; Clues</button>
                         ${!['RETURNED', 'AWAITING_DEPOSIT', 'CANCELLED_NOT_DEPOSITED'].includes(it.custodyStatus) ? `
                           <button type="button" class="btn btn-sm btn-outline" data-open-move="${esc(it.id)}">Move Shelf</button>
                           <button type="button" class="btn btn-sm btn-outline" data-open-clue="${esc(it.id)}">+ Clue</button>
                         ` : ''}
+                        <button type="button" class="btn btn-sm btn-danger-outline" data-soft-delete-kind="FOUND" data-soft-delete-id="${esc(it.id)}" data-soft-delete-label="${esc(it.itemName)}">Delete</button>
+                        ${canDeleteAndSuspendTarget(currentUser(), it.finderId) ? `<button type="button" class="btn btn-sm btn-danger-outline" data-del-suspend-kind="FOUND" data-del-suspend-id="${esc(it.id)}" data-del-suspend-label="${esc(it.itemName)}">Delete &amp; Suspend</button>` : ''}
                       </div>
                     </td>
                   </tr>
@@ -12592,32 +12864,41 @@
 
       function renderAdminInventoryPage() {
         const f = STATE.adminInvFilters;
+        const tab = STATE.adminInvTab || 'active';
+        const trashCount = (STATE.archivedFoundItems || []).length + (STATE.archivedLostReports || []).length;
         return `
           <div class="stack-lg">
-            <div class="page-header">
+            <div class="page-header" style="flex-wrap:wrap;gap:10px;">
               <div>
                 <h1 class="page-title">Items in Storage</h1>
-                <p class="page-sub">Inspect admin-only private ownership clues, move storage shelves, and view chronological append-only custody history.</p>
+                <p class="page-sub">Inspect admin-only private ownership clues, move storage shelves, moderate spam, and restore deleted reports.</p>
               </div>
-              <span class="xsmall mono muted">${STATE.foundItems.length} Total Records</span>
+              <span class="xsmall mono muted">${STATE.foundItems.length} Active · ${trashCount} In Trash</span>
             </div>
 
-            <div class="card grid-3">
-              <div class="search-wrap" style="min-width:0;">
-                <span class="search-ic">${ic('search', 16)}</span>
-                <input id="inv-q" class="input" type="search" value="${esc(f.q)}" placeholder="Search physical tag or item name..." />
-              </div>
-              <select id="inv-status" class="select" aria-label="Filter inventory status">
-                <option value="">All Custody Statuses</option>
-                ${Object.keys(CUSTODY_BADGE).map((k) => `<option value="${k}" ${k === f.custodyStatus ? 'selected' : ''}>${esc(CUSTODY_BADGE[k][0])}</option>`).join('')}
-              </select>
-              <select id="inv-storage" class="select" aria-label="Filter storage shelf">
-                <option value="">All Storage Shelves</option>
-                ${STATE.storageLocations.filter((s) => s.isActive).map((s) => `<option value="${s.id}" ${String(s.id) === f.storageLocationId ? 'selected' : ''}>${esc(s.code)} — ${esc(s.description.slice(0, 32))}</option>`).join('')}
-              </select>
+            <div class="tabs no-scrollbar">
+              <button type="button" class="tab-btn ${tab === 'active' ? 'active' : ''}" data-admin-inv-tab="active">Active (${STATE.foundItems.length})</button>
+              <button type="button" class="tab-btn ${tab === 'trash' ? 'active' : ''}" data-admin-inv-tab="trash">Deleted / Trash (${trashCount})</button>
             </div>
 
-            <div id="inv-table-host">${renderAdminInventoryTableHtml()}</div>
+            ${tab === 'trash' ? `<div class="stack-md">${renderTrashListHtml()}</div>` : `
+              <div class="card grid-3">
+                <div class="search-wrap" style="min-width:0;">
+                  <span class="search-ic">${ic('search', 16)}</span>
+                  <input id="inv-q" class="input" type="search" value="${esc(f.q)}" placeholder="Search physical tag or item name..." />
+                </div>
+                <select id="inv-status" class="select" aria-label="Filter inventory status">
+                  <option value="">All Custody Statuses</option>
+                  ${Object.keys(CUSTODY_BADGE).map((k) => `<option value="${k}" ${k === f.custodyStatus ? 'selected' : ''}>${esc(CUSTODY_BADGE[k][0])}</option>`).join('')}
+                </select>
+                <select id="inv-storage" class="select" aria-label="Filter storage shelf">
+                  <option value="">All Storage Shelves</option>
+                  ${STATE.storageLocations.filter((s) => s.isActive).map((s) => `<option value="${s.id}" ${String(s.id) === f.storageLocationId ? 'selected' : ''}>${esc(s.code)} — ${esc(s.description.slice(0, 32))}</option>`).join('')}
+                </select>
+              </div>
+
+              <div id="inv-table-host">${renderAdminInventoryTableHtml()}</div>
+            `}
           </div>
         `;
       }
@@ -14237,8 +14518,9 @@
                     <label class="biet-phone-label" for="phone-prompt-input">Mobile number</label>
                     <div class="biet-phone-input-group">
                       <span class="biet-phone-prefix" aria-hidden="true">+91</span>
-                      <input id="phone-prompt-input" class="biet-phone-input" type="tel" inputmode="numeric" maxlength="10" autocomplete="tel-national" required placeholder="98765 43210" aria-describedby="phone-prompt-privacy" />
+                      <input id="phone-prompt-input" class="biet-phone-input" type="tel" inputmode="numeric" maxlength="10" autocomplete="tel-national" required placeholder="98765 43210" aria-describedby="phone-prompt-preview phone-prompt-privacy" />
                     </div>
+                    <div id="phone-prompt-preview" class="xsmall mono muted" style="min-height:16px;"></div>
                   </div>
                   ${STATE.phonePromptError ? `<div class="biet-phone-error" role="alert">${esc(STATE.phonePromptError)}</div>` : ''}
                   <button type="submit" class="biet-phone-submit" ${STATE.phonePromptSaving ? 'disabled' : ''}>${STATE.phonePromptSaving ? 'Saving...' : 'Save &amp; Continue'}</button>
@@ -14849,9 +15131,28 @@
           return;
         }
 
+        if (target.hasAttribute('data-soft-delete-id')) {
+          runSoftDeleteReport(target.getAttribute('data-soft-delete-kind'), target.getAttribute('data-soft-delete-id'), target.getAttribute('data-soft-delete-label'));
+          return;
+        }
+        if (target.hasAttribute('data-restore-id')) {
+          runRestoreReport(target.getAttribute('data-restore-kind'), target.getAttribute('data-restore-id'), target.getAttribute('data-restore-label'));
+          return;
+        }
+        if (target.hasAttribute('data-del-suspend-id')) {
+          runAdminDeleteAndSuspend(target.getAttribute('data-del-suspend-kind'), target.getAttribute('data-del-suspend-id'), target.getAttribute('data-del-suspend-label'));
+          return;
+        }
+        if (target.hasAttribute('data-admin-inv-tab')) {
+          STATE.adminInvTab = target.getAttribute('data-admin-inv-tab');
+          render();
+          if (STATE.adminInvTab === 'trash') loadArchivedReports(true);
+          return;
+        }
         if (target.hasAttribute('data-activity-tab')) {
           STATE.myActivityTab = target.getAttribute('data-activity-tab');
           render();
+          if (STATE.myActivityTab === 'deleted') loadArchivedReports(true);
           return;
         }
 
@@ -15815,25 +16116,23 @@
 
       document.addEventListener('paste', function (e) {
         const el = e.target;
-        if (!el || el.id !== 'phone-prompt-input') return;
+        if (!el || (el.id !== 'phone-prompt-input' && el.id !== 'profile-phone-input')) return;
         const text = (e.clipboardData || window.clipboardData)?.getData('text') || '';
-        const digits = text.replace(/\D/g, '');
-        if (!digits) return;
+        const clean = normalizeIndianMobile(text);
+        if (!clean) return;
         e.preventDefault();
-        let clean = digits;
-        if (clean.length === 12 && clean.startsWith('91')) clean = clean.slice(2);
-        else if (clean.length === 11 && clean.startsWith('0')) clean = clean.slice(1);
-        else if (clean.length > 10) clean = clean.slice(-10);
-        el.value = clean.slice(0, 10);
+        el.value = clean;
+        const pv = document.getElementById(el.id === 'phone-prompt-input' ? 'phone-prompt-preview' : 'profile-phone-preview');
+        if (pv) pv.textContent = formatPhonePreviewText(clean);
       });
 
       document.addEventListener('input', function (e) {
         const el = e.target;
-        if (!el || el.id !== 'phone-prompt-input') return;
-        let digits = el.value.replace(/\D/g, '');
-        if (digits.length === 12 && digits.startsWith('91')) digits = digits.slice(2);
-        else if (digits.length > 10) digits = digits.slice(0, 10);
+        if (!el || (el.id !== 'phone-prompt-input' && el.id !== 'profile-phone-input')) return;
+        const digits = normalizeIndianMobile(el.value);
         if (el.value !== digits) el.value = digits;
+        const pv = document.getElementById(el.id === 'phone-prompt-input' ? 'phone-prompt-preview' : 'profile-phone-preview');
+        if (pv) pv.textContent = formatPhonePreviewText(digits);
       });
 
       document.addEventListener('submit', function (e) {
@@ -15844,15 +16143,17 @@
 
         if (form.id === 'phone-prompt-form' && u) {
           const rawInput = (document.getElementById('phone-prompt-input') || {}).value || '';
-          const stripped = rawInput.replace(/[\s\-\(\)]/g, '');
-          let clean = stripped;
-          if (/^\+91[0-9]{10}$/.test(stripped)) clean = stripped.slice(3);
-          else if (/^91[0-9]{10}$/.test(stripped)) clean = stripped.slice(2);
-          if (!/^[0-9]{10}$/.test(clean)) {
-            STATE.phonePromptError = 'Please enter a valid 10-digit mobile number (optional +91 allowed).';
+          const check = validateIndianMobile(rawInput);
+          if (!check.ok) {
+            STATE.phonePromptError = check.error;
             renderModals();
+            const inp = document.getElementById('phone-prompt-input');
+            const pv = document.getElementById('phone-prompt-preview');
+            if (inp) inp.value = check.clean;
+            if (pv) pv.textContent = formatPhonePreviewText(check.clean);
             return;
           }
+          const clean = check.clean;
           STATE.phonePromptError = '';
           STATE.phonePromptSaving = true;
           renderModals();
@@ -15875,6 +16176,40 @@
             u.phone = clean;
             STATE.phonePromptOpen = false;
             toast('Mobile number saved (Demo Mode).');
+            render();
+          }
+          return;
+        }
+
+        if (form.id === 'profile-phone-form' && u) {
+          const rawInput = (document.getElementById('profile-phone-input') || {}).value || '';
+          const check = validateIndianMobile(rawInput);
+          STATE.profilePhoneMsg = '';
+          if (!check.ok) {
+            STATE.profilePhoneError = check.error;
+            render();
+            return;
+          }
+          STATE.profilePhoneError = '';
+          STATE.profilePhoneSaving = true;
+          render();
+          if (window.BIET_DATA_LAYER && window.BIET_DATA_LAYER.isLive()) {
+            window.BIET_DATA_LAYER.updateMyPhone(check.clean).then(function (res) {
+              STATE.profilePhoneSaving = false;
+              if (!res || !res.ok) {
+                STATE.profilePhoneError = (res && res.error) || 'Could not update mobile number.';
+                render();
+                return;
+              }
+              u.phone = res.phone || check.clean;
+              STATE.profilePhoneMsg = 'Saved: ' + formatPhoneDisplay(u.phone);
+              toast('Mobile number updated privately.');
+              render();
+            });
+          } else {
+            STATE.profilePhoneSaving = false;
+            u.phone = check.clean;
+            STATE.profilePhoneMsg = 'Saved (Demo): ' + formatPhoneDisplay(u.phone);
             render();
           }
           return;
@@ -17034,6 +17369,12 @@
         STATE.phonePromptOpen = false;
         STATE.phonePromptError = '';
         STATE.phonePromptSaving = false;
+        STATE.profilePhoneSaving = false;
+        STATE.profilePhoneError = '';
+        STATE.profilePhoneMsg = '';
+        STATE.archivedFoundItems = [];
+        STATE.archivedLostReports = [];
+        STATE.adminInvTab = 'active';
         STATE.notifications = [];
         STATE.receipts = [];
         STATE.backups = [];
@@ -17305,6 +17646,9 @@
             render();
             if (typeof startAppSessionTracking === 'function') {
               startAppSessionTracking();
+            }
+            if (typeof loadArchivedReports === 'function') {
+              loadArchivedReports(false);
             }
             if (typeof syncPushSubscriptionState === 'function') {
               syncPushSubscriptionState().then(() => { if (STATE.route === '/profile') render(); });
