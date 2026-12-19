@@ -9003,6 +9003,7 @@
           id: item.id,
           photoUrl: resolvedPhoto || (isDemoModeAllowed() ? getDefaultPhotoForCategory(item.categoryId, false) : ''),
           hasRawPhoto: Boolean(getDropoffPhotoRaw(item)),
+          photoPending: isDropoffPhotoPending(item),
           foundReportRef: item.foundReportRef,
           physicalItemId: item.physicalItemId,
           registrationSource: item.registrationSource,
@@ -10125,28 +10126,52 @@
         return (STATE.signedPhotoCache && STATE.signedPhotoCache[raw]) || '';
       }
 
+      function isDropoffPhotoPending(it) {
+        const raw = getDropoffPhotoRaw(it);
+        if (!raw || raw.startsWith('data:') || raw.startsWith('http://') || raw.startsWith('https://')) return false;
+        return !(STATE.signedPhotoCache && Object.prototype.hasOwnProperty.call(STATE.signedPhotoCache, raw));
+      }
+
       const _signingPhotoPaths = new Set();
       function ensureSignedDropoffPhotos(items) {
         if (!window.BIET_DATA_LAYER || !window.BIET_DATA_LAYER.isLive() || typeof window.BIET_DATA_LAYER.signItemPhotoUrl !== 'function') return;
+        if (!STATE.signedPhotoCache) STATE.signedPhotoCache = {};
         const needed = [];
         (items || []).forEach((it) => {
           const raw = getDropoffPhotoRaw(it);
-          if (raw && !raw.startsWith('data:') && !raw.startsWith('http://') && !raw.startsWith('https://') && !(STATE.signedPhotoCache && STATE.signedPhotoCache[raw]) && !_signingPhotoPaths.has(raw)) {
+          if (
+            raw &&
+            !raw.startsWith('data:') &&
+            !raw.startsWith('http://') &&
+            !raw.startsWith('https://') &&
+            !Object.prototype.hasOwnProperty.call(STATE.signedPhotoCache, raw) &&
+            !_signingPhotoPaths.has(raw)
+          ) {
             _signingPhotoPaths.add(raw);
             needed.push(raw);
           }
         });
         if (needed.length === 0) return;
+        let settledAny = false;
         Promise.all(needed.map(async (raw) => {
-          const signed = await window.BIET_DATA_LAYER.signItemPhotoUrl(raw);
-          if (signed) {
-            if (!STATE.signedPhotoCache) STATE.signedPhotoCache = {};
-            STATE.signedPhotoCache[raw] = signed;
+          let signed = '';
+          try {
+            signed = (await window.BIET_DATA_LAYER.signItemPhotoUrl(raw)) || '';
+          } catch (_err) {
+            signed = '';
+          } finally {
+            _signingPhotoPaths.delete(raw);
           }
-          _signingPhotoPaths.delete(raw);
+          if (!STATE.signedPhotoCache) STATE.signedPhotoCache = {};
+          if (!Object.prototype.hasOwnProperty.call(STATE.signedPhotoCache, raw)) {
+            STATE.signedPhotoCache[raw] = signed;
+            settledAny = true;
+          }
         })).then(() => {
-          const onPhotoRoute = STATE.route === '/dashboard' || STATE.route === '/browse' || STATE.route.startsWith('/items/');
-          if (onPhotoRoute || (STATE.route === '/admin/found-reports' && (STATE.showDropoffPhotos || STATE.dropoffPhotoModalItemId))) {
+          if (!settledAny) return;
+          const curRoute = String(STATE.route || '');
+          const onPhotoRoute = curRoute === '/dashboard' || curRoute === '/browse' || curRoute.startsWith('/items/');
+          if (onPhotoRoute || (curRoute === '/admin/found-reports' && (STATE.showDropoffPhotos || STATE.dropoffPhotoModalItemId))) {
             render();
             if (STATE.dropoffPhotoModalItemId) renderModals();
           }
@@ -10495,7 +10520,7 @@
                 return `
                 <button type="button" class="cc-photo-card" data-open-item="${esc(it.id)}">
                   <div class="cc-photo-thumb" style="${thumbUrl ? `background-image:url('${thumbUrl}');` : 'background:rgba(148,163,184,0.12);display:flex;align-items:center;justify-content:center;color:var(--text-muted);'}">
-                    ${thumbUrl ? '' : `<span class="xsmall muted">${getDropoffPhotoRaw(it) ? 'Loading…' : 'No photo'}</span>`}
+                    ${thumbUrl ? '' : `<span class="xsmall muted">${isDropoffPhotoPending(it) ? 'Loading…' : 'No photo'}</span>`}
                     <span class="badge ${cb[1]} no-dot" style="position:absolute;top:8px;left:8px;font-size:0.62rem;padding:2px 7px;">
                       ${esc(cb[0])}
                     </span>
@@ -10610,7 +10635,7 @@
                 ensureSignedDropoffPhotos(pageItems.map((p) => STATE.foundItems.find((fi) => fi.id === p.id)).filter(Boolean));
                 return '<div class="bento-browse-grid">' + pageItems.map((p) => `
                   <article class="item-card item-card-found" style="padding:0;overflow:hidden;">
-                    <div class="browse-thumb" style="${p.photoUrl ? `background-image:url('${p.photoUrl}');background-size:cover;background-position:center;` : 'background:rgba(148,163,184,0.12);display:flex;align-items:center;justify-content:center;'}border-bottom:1px solid var(--border);">${p.photoUrl ? '' : `<span class="xsmall muted">${p.hasRawPhoto ? 'Loading photo…' : 'No photo uploaded'}</span>`}</div>
+                    <div class="browse-thumb" style="${p.photoUrl ? `background-image:url('${p.photoUrl}');background-size:cover;background-position:center;` : 'background:rgba(148,163,184,0.12);display:flex;align-items:center;justify-content:center;'}border-bottom:1px solid var(--border);">${p.photoUrl ? '' : `<span class="xsmall muted">${p.photoPending ? 'Loading photo…' : 'No photo uploaded'}</span>`}</div>
                     <div style="padding:16px;display:flex;flex-direction:column;gap:12px;">
                     <div class="stack-xs">
                       <div class="card-header-flex">
@@ -10769,7 +10794,7 @@
 
             <div class="grid-detail">
               <div class="card" style="padding:0;overflow:hidden;">
-                <div class="detail-hero-img" style="${pub.photoUrl ? `background-image:url('${pub.photoUrl}');` : 'background:rgba(148,163,184,0.12);display:flex;align-items:center;justify-content:center;'}">${pub.photoUrl ? '' : `<span class="small muted">${pub.hasRawPhoto ? 'Loading secure photo…' : 'No photo uploaded'}</span>`}</div>
+                <div class="detail-hero-img" style="${pub.photoUrl ? `background-image:url('${pub.photoUrl}');` : 'background:rgba(148,163,184,0.12);display:flex;align-items:center;justify-content:center;'}">${pub.photoUrl ? '' : `<span class="small muted">${pub.photoPending ? 'Loading secure photo…' : 'No photo uploaded'}</span>`}</div>
                 <div style="padding:18px;" class="stack-md">
                 <div class="card-header-flex">
                   <div style="min-width:0;flex:1;">
