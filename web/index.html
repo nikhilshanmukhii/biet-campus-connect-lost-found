@@ -6976,6 +6976,126 @@
       }
     }
   </style>
+  <style id="clean-matte-fix">
+    /* Flat Matte Dark Mode Override (keeps light mode crisp & untouched) */
+    html[data-theme="dark"],
+    html[data-theme="dark"] body,
+    html[data-theme="dark"] .app-shell,
+    html[data-theme="dark"] .admin-shell,
+    html[data-theme="dark"] .admin-main,
+    html[data-theme="dark"] .student-app-frame {
+      background: #0B1930 !important;
+      background-image: none !important;
+    }
+
+    html[data-theme="dark"] .card,
+    html[data-theme="dark"] .item-card,
+    html[data-theme="dark"] .kpi-card,
+    html[data-theme="dark"] .stat-card,
+    html[data-theme="dark"] .biet-qa-card,
+    html[data-theme="dark"] .admin-shell .admin-main .biet-qa-card,
+    html[data-theme="dark"] .admin-shell .admin-main .biet-qa-card.biet-qa-card-accent,
+    html[data-theme="dark"] .role-hero-10k,
+    html[data-theme="dark"] .role-hero-10k.owner-variant,
+    html[data-theme="dark"] .role-hero-10k.admin-variant,
+    html[data-theme="dark"] .role-hero-10k.student-variant,
+    html[data-theme="dark"] .role-hero-10k.staff-variant,
+    html[data-theme="dark"] .hero-10k-preview {
+      background: #111F38 !important;
+      background-image: none !important;
+      border: 1px solid rgba(255, 255, 255, 0.08) !important;
+      box-shadow: none !important;
+      animation: none !important;
+    }
+
+    html[data-theme="dark"] .admin-shell .admin-main .biet-qa-card.biet-qa-card-accent .biet-qa-title,
+    html[data-theme="dark"] .admin-shell .admin-main .biet-qa-card.biet-qa-card-accent .biet-qa-sub,
+    html[data-theme="dark"] .admin-shell .admin-main .biet-qa-card.biet-qa-card-accent .biet-qa-count {
+      color: #F8FAFC !important;
+    }
+
+    html[data-theme="dark"] .admin-shell .admin-main .biet-qa-card.biet-qa-card-accent .biet-qa-icon {
+      background: rgba(229, 174, 43, 0.16) !important;
+      color: #E5AE2B !important;
+      border: 1px solid rgba(229, 174, 43, 0.32) !important;
+    }
+
+    /* Flat top-right icon buttons (remove glossy 3D white rings) */
+    html[data-theme="dark"] .cc-circle-btn,
+    html[data-theme="dark"] .bell-btn-light,
+    html[data-theme="dark"] .icon-btn,
+    html[data-theme="dark"] .topbar .btn-icon {
+      background: rgba(255, 255, 255, 0.06) !important;
+      border: 1px solid rgba(255, 255, 255, 0.1) !important;
+      box-shadow: none !important;
+      color: #E2E8F0 !important;
+    }
+
+    /* High-contrast Enable Alerts banner */
+    html[data-theme="dark"] .banner.banner-blue {
+      background: #111F38 !important;
+      border: 1px solid rgba(255, 255, 255, 0.1) !important;
+      color: #E2E8F0 !important;
+      box-shadow: none !important;
+    }
+    html[data-theme="dark"] .banner.banner-blue .small,
+    html[data-theme="dark"] .banner.banner-blue strong {
+      color: #E2E8F0 !important;
+    }
+    html[data-theme="dark"] button[data-action="enable-push-alerts"] {
+      background: #E5AE2B !important;
+      color: #0B1930 !important;
+      border: none !important;
+      font-weight: 700 !important;
+      box-shadow: none !important;
+    }
+
+    /* Flat matte primary buttons (zero neon yellow/cyan glow) */
+    html[data-theme="dark"] .btn-amber,
+    html[data-theme="dark"] .btn-navy,
+    html[data-theme="dark"] .btn-emerald,
+    html[data-theme="dark"] .hero-action-tile {
+      box-shadow: none !important;
+      filter: none !important;
+    }
+    html[data-theme="dark"] .btn-amber {
+      background: #E5AE2B !important;
+      color: #0B1930 !important;
+      border-color: #E5AE2B !important;
+    }
+
+    /* Remove glowing cyan bar under active Home tab in bottom nav */
+    html[data-theme="dark"] .mobile-bottom-nav .mnav-btn.active::before,
+    html[data-theme="dark"] .mobile-bottom-nav .mnav-btn.active::after,
+    html[data-theme="dark"] .admin-bottom-nav .abn-btn.active::before,
+    html[data-theme="dark"] .admin-bottom-nav .abn-btn.active::after {
+      box-shadow: none !important;
+      filter: none !important;
+    }
+    html[data-theme="dark"] .mobile-bottom-nav .mnav-btn.active,
+    html[data-theme="dark"] .admin-bottom-nav .abn-btn.active {
+      color: #E5AE2B !important;
+      box-shadow: none !important;
+    }
+
+    /* Responsive mobile spacing, stacked quick actions & clean header */
+    @media (max-width: 768px) {
+      .admin-shell .admin-main .biet-qa-grid,
+      .biet-qa-grid {
+        grid-template-columns: 1fr !important;
+      }
+      .student-main,
+      .admin-main,
+      #main-content {
+        padding-bottom: 108px !important;
+      }
+    }
+    @media (max-width: 480px) {
+      .mode-pill {
+        display: none !important;
+      }
+    }
+  </style>
 </head>
 <body>
   <div id="app-root"></div>
@@ -8874,9 +8994,11 @@
       // Public-safe projection helper: includes reporter Name & Department for campus users; strictly excludes privateClues, depositorContact, and reporter email/phone
       function toPublicFoundDTO(item) {
         const finder = item.finderId ? STATE.users.find((u) => u.id === item.finderId) : null;
+        const resolvedPhoto = getDropoffPhotoUrl(item);
         return {
           id: item.id,
-          photoUrl: item.photoUrl || getDefaultPhotoForCategory(item.categoryId, false),
+          photoUrl: resolvedPhoto || (isDemoModeAllowed() ? getDefaultPhotoForCategory(item.categoryId, false) : ''),
+          hasRawPhoto: Boolean(getDropoffPhotoRaw(item)),
           foundReportRef: item.foundReportRef,
           physicalItemId: item.physicalItemId,
           registrationSource: item.registrationSource,
@@ -10019,7 +10141,8 @@
           }
           _signingPhotoPaths.delete(raw);
         })).then(() => {
-          if (STATE.route === '/admin/found-reports' && (STATE.showDropoffPhotos || STATE.dropoffPhotoModalItemId)) {
+          const onPhotoRoute = STATE.route === '/dashboard' || STATE.route === '/browse' || STATE.route.startsWith('/items/');
+          if (onPhotoRoute || (STATE.route === '/admin/found-reports' && (STATE.showDropoffPhotos || STATE.dropoffPhotoModalItemId))) {
             render();
             if (STATE.dropoffPhotoModalItemId) renderModals();
           }
@@ -10278,7 +10401,14 @@
         const isStaff = user.roleCode === 'TEACHING_STAFF' || user.roleCode === 'NON_TEACHING_STAFF';
         const readyCount = STATE.foundItems.filter((it) => ['RECEIVED_BY_ADMIN', 'READY_FOR_COLLECTION'].includes(it.custodyStatus)).length;
         const pendingCount = STATE.foundItems.filter((it) => it.custodyStatus === 'AWAITING_DEPOSIT').length;
-        const nearbyFound = STATE.foundItems.filter((it) => it.isPublicListed && it.custodyStatus !== 'CANCELLED_NOT_DEPOSITED' && it.custodyStatus !== 'ARCHIVED' && it.reportStatus !== 'ARCHIVED').slice(0, 2);
+        const heroCounterText = (readyCount > 0 && pendingCount > 0)
+          ? `${readyCount} Ready · ${pendingCount} Reported`
+          : (readyCount > 0 ? `${readyCount} Ready to Collect` : (pendingCount > 0 ? `${pendingCount} Found Reported` : 'Campus Portal Active'));
+        const nearbyFound = STATE.foundItems
+          .filter((it) => it.isPublicListed !== false && it.custodyStatus !== 'CANCELLED_NOT_DEPOSITED' && it.custodyStatus !== 'ARCHIVED' && it.reportStatus !== 'ARCHIVED')
+          .sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt))
+          .slice(0, 2);
+        ensureSignedDropoffPhotos(nearbyFound);
         const myClaims = STATE.claims.filter((c) => c.claimantId === user.id && !['REJECTED', 'WITHDRAWN', 'COMPLETED_RETURNED'].includes(c.claimStatus));
 
         const heroHtml = isStaff ? `
@@ -10309,7 +10439,7 @@
           <section class="role-hero-10k student-variant" data-hero-variant="student-welcome" aria-label="Student Welcome Hero">
             <div class="role-hero-corner-row">
               <span class="eyebrow-tag"><span class="eyebrow-dot"></span>STUDENT DESK · ${esc(user.institutionalId)}</span>
-              <span class="xsmall mono muted tabular-nums">${pendingCount > 0 ? `${readyCount} AT DESK · ${pendingCount} PENDING` : `${readyCount} READY TO COLLECT`}</span>
+              <span class="xsmall mono muted tabular-nums">${esc(heroCounterText)}</span>
             </div>
             <h1 class="role-hero-title">Recover Lost Gear Across Campus</h1>
             <p class="role-hero-sub">Search verified Admin Desk holdings, file missing-item alerts, and claim ownership with private clues.</p>
@@ -10355,11 +10485,13 @@
             </div>
 
             <div class="cc-photo-grid-2">
-              ${nearbyFound.map((it) => {
+              ${nearbyFound.length === 0 ? `<div class="card-subtle small muted" style="grid-column:1 / -1;text-align:center;padding:18px 12px;">No found items reported yet.</div>` : nearbyFound.map((it) => {
                 const cb = CUSTODY_BADGE[it.custodyStatus] || [it.custodyStatus, 'b-slate'];
+                const thumbUrl = getDropoffPhotoUrl(it) || (isDemoModeAllowed() ? getDefaultPhotoForCategory(it.categoryId, false) : '');
                 return `
                 <button type="button" class="cc-photo-card" data-open-item="${esc(it.id)}">
-                  <div class="cc-photo-thumb" style="background-image:url('${it.photoUrl || STUDIO_PHOTOS.casio}');">
+                  <div class="cc-photo-thumb" style="${thumbUrl ? `background-image:url('${thumbUrl}');` : 'background:rgba(148,163,184,0.12);display:flex;align-items:center;justify-content:center;color:var(--text-muted);'}">
+                    ${thumbUrl ? '' : `<span class="xsmall muted">${getDropoffPhotoRaw(it) ? 'Loading…' : 'No photo'}</span>`}
                     <span class="badge ${cb[1]} no-dot" style="position:absolute;top:8px;left:8px;font-size:0.62rem;padding:2px 7px;">
                       ${esc(cb[0])}
                     </span>
@@ -10414,7 +10546,7 @@
 
         if (f.type === 'ALL' || f.type === 'FOUND') {
           found = STATE.foundItems
-            .filter((it) => it.isPublicListed && it.custodyStatus !== 'CANCELLED_NOT_DEPOSITED' && it.custodyStatus !== 'ARCHIVED' && it.reportStatus !== 'ARCHIVED')
+            .filter((it) => it.isPublicListed !== false && it.custodyStatus !== 'CANCELLED_NOT_DEPOSITED' && it.custodyStatus !== 'ARCHIVED' && it.reportStatus !== 'ARCHIVED')
             .map(toPublicFoundDTO)
             .filter((p) => {
               if (q && !(p.itemName + ' ' + p.publicDescription + ' ' + (p.physicalItemId || '') + ' ' + (p.foundReportRef || '')).toLowerCase().includes(q)) return false;
@@ -10471,9 +10603,10 @@
                 const totalPages = Math.max(1, Math.ceil(res.found.length / pageSize));
                 const curPage = Math.min(Math.max(1, STATE.browsePage || 1), totalPages);
                 const pageItems = res.found.slice((curPage - 1) * pageSize, curPage * pageSize);
+                ensureSignedDropoffPhotos(pageItems.map((p) => STATE.foundItems.find((fi) => fi.id === p.id)).filter(Boolean));
                 return '<div class="bento-browse-grid">' + pageItems.map((p) => `
                   <article class="item-card item-card-found" style="padding:0;overflow:hidden;">
-                    <div class="browse-thumb" style="background-image:url('${p.photoUrl}');background-size:cover;background-position:center;border-bottom:1px solid var(--border);"></div>
+                    <div class="browse-thumb" style="${p.photoUrl ? `background-image:url('${p.photoUrl}');background-size:cover;background-position:center;` : 'background:rgba(148,163,184,0.12);display:flex;align-items:center;justify-content:center;'}border-bottom:1px solid var(--border);">${p.photoUrl ? '' : `<span class="xsmall muted">${p.hasRawPhoto ? 'Loading photo…' : 'No photo uploaded'}</span>`}</div>
                     <div style="padding:16px;display:flex;flex-direction:column;gap:12px;">
                     <div class="stack-xs">
                       <div class="card-header-flex">
@@ -10618,6 +10751,7 @@
         if (!raw) {
           return `<div class="banner banner-rose">${ic('alertTriangle', 17)} <div class="banner-body">Item record not found. <button class="btn btn-sm btn-outline" style="margin-left:8px;" data-nav="/browse">Back to Browse</button></div></div>`;
         }
+        ensureSignedDropoffPhotos([raw]);
         const pub = toPublicFoundDTO(raw);
         const existingClaim = STATE.claims.find((c) => c.itemId === raw.id && c.claimantId === user.id && c.claimStatus !== 'WITHDRAWN');
         const claimable = !existingClaim && ['AWAITING_DEPOSIT', 'RECEIVED_BY_ADMIN', 'READY_FOR_COLLECTION', 'UNCLAIMED_ESCALATED'].includes(pub.custodyStatus);
@@ -10631,7 +10765,7 @@
 
             <div class="grid-detail">
               <div class="card" style="padding:0;overflow:hidden;">
-                <div class="detail-hero-img" style="background-image:url('${pub.photoUrl}');"></div>
+                <div class="detail-hero-img" style="${pub.photoUrl ? `background-image:url('${pub.photoUrl}');` : 'background:rgba(148,163,184,0.12);display:flex;align-items:center;justify-content:center;'}">${pub.photoUrl ? '' : `<span class="small muted">${pub.hasRawPhoto ? 'Loading secure photo…' : 'No photo uploaded'}</span>`}</div>
                 <div style="padding:18px;" class="stack-md">
                 <div class="card-header-flex">
                   <div style="min-width:0;flex:1;">
@@ -17022,7 +17156,9 @@
                   publicDescription: x.public_description || '',
                   privateClues: Array.isArray(x.private_clues) ? x.private_clues : [],
                   internalNotes: x.internal_notes || '',
+                  photoUrl: x.photo_url || '',
                   photoDataUrl: x.photo_url || '',
+                  isPublicListed: x.report_status !== 'ARCHIVED' && x.custody_status !== 'CANCELLED_NOT_DEPOSITED',
                   custodyStatus: x.custody_status,
                   reportStatus: x.report_status || 'OPEN',
                   storageLocationId: x.storage_location_id ? String(x.storage_location_id) : null,
