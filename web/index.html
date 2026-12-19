@@ -6983,7 +6983,7 @@
   </style>
 </head>
 <body>
-  <div id="app-root"><div style="min-height:100dvh;display:flex;flex-direction:column;align-items:center;justify-content:center;background:#0B1930;color:#F8FAFC;font-family:system-ui,-apple-system,sans-serif;gap:14px;"><div style="width:56px;height:56px;border-radius:16px;background:#132544;border:1px solid rgba(255,255,255,0.1);display:flex;align-items:center;justify-content:center;"><svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="#E5AE2B" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg></div><div style="font-size:1.1rem;font-weight:700;letter-spacing:-0.02em;">BIET Lost &amp; Found</div><div style="font-size:0.78rem;color:#94A3B8;">Opening campus portal…</div></div></div>
+  <div id="app-root"><div style="min-height:100dvh;display:flex;flex-direction:column;align-items:center;justify-content:center;background:#F6F7F9;color:#0B1930;font-family:system-ui,-apple-system,sans-serif;gap:14px;"><div style="width:60px;height:60px;border-radius:18px;background:#0B1930;display:flex;align-items:center;justify-content:center;box-shadow:0 8px 24px rgba(11,25,48,0.12);"><svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="6.5" stroke="#FFFFFF"/><path d="m19.5 19.5-3.6-3.6" stroke="#FFFFFF"/><circle cx="11" cy="11" r="2.2" stroke="#E5AE2B"/></svg></div><div style="font-size:1.15rem;font-weight:800;letter-spacing:-0.02em;color:#0B1930;">BIET Lost &amp; Found</div><div style="font-size:0.8rem;color:#64748B;">Opening campus portal…</div></div></div>
   <div id="modal-root"></div>
   <div id="toast-root" class="toast-host no-print" aria-live="polite"></div>
   <div id="live-region" class="sr-only" aria-live="polite" aria-atomic="true"></div>
@@ -17236,9 +17236,19 @@
             } else {
               STATE.phonePromptOpen = false;
             }
-            if (!STATE.route || STATE.route === '/login' || STATE.route === '/register' || STATE.route === '/auth/callback') {
+            const curHash = String(window.location.hash || '');
+            const hasAuthHash = curHash.includes('access_token=') || curHash.includes('refresh_token=');
+            if (!STATE.route || STATE.route === '/login' || STATE.route === '/register' || STATE.route === '/auth/callback' || hasAuthHash) {
               STATE.route = defaultRouteForUser(liveUser);
-              syncHash(STATE.route);
+              try {
+                if (window.location.pathname.endsWith('/auth/callback') || hasAuthHash) {
+                  window.history.replaceState(null, '', '/#' + STATE.route);
+                } else {
+                  syncHash(STATE.route);
+                }
+              } catch (_hErr) {
+                syncHash(STATE.route);
+              }
             }
             render();
             if (typeof startAppSessionTracking === 'function') {
@@ -19703,6 +19713,59 @@ html[data-theme="dark"] .admin-shell{--g:rgba(30,38,58,.55);--e:rgba(255,255,255
   [data-action="toggle-theme"],
   [data-orb-kind="theme"] {
     display: none !important; /* DARK_MODE_REENABLE_LATER */
+  }
+</style>
+<style id="desktop-independent-scroll">
+  /* Independent Sidebar & Main Content scrolling on Desktop (> 768px) for Admin & Owner shells */
+  @media (min-width: 769px) {
+    html:has(.admin-shell:not(.mode-mobile)),
+    body:has(.admin-shell:not(.mode-mobile)) {
+      overflow: hidden !important;
+      height: 100vh !important;
+    }
+    .admin-shell:not(.mode-mobile) {
+      height: 100vh !important;
+      max-height: 100vh !important;
+      min-height: 0 !important;
+      overflow: hidden !important;
+      align-items: stretch !important;
+    }
+    .admin-shell:not(.mode-mobile) > .admin-sidebar {
+      height: calc(100vh - 24px) !important;
+      max-height: calc(100vh - 24px) !important;
+      min-height: 0 !important;
+      overflow-y: auto !important;
+      overflow-x: hidden !important;
+      overscroll-behavior: contain;
+      position: sticky !important;
+      top: 12px !important;
+      align-self: flex-start !important;
+      flex-shrink: 0 !important;
+      scrollbar-width: thin;
+      scrollbar-color: rgba(148, 163, 184, 0.35) transparent;
+    }
+    .admin-shell:not(.mode-mobile) > .admin-sidebar > nav,
+    .admin-shell:not(.mode-mobile) > .admin-sidebar .admin-nav {
+      overflow-y: visible !important;
+      max-height: none !important;
+    }
+    .admin-shell:not(.mode-mobile) > .admin-sidebar::-webkit-scrollbar {
+      width: 6px;
+    }
+    .admin-shell:not(.mode-mobile) > .admin-sidebar::-webkit-scrollbar-thumb {
+      background: rgba(148, 163, 184, 0.35);
+      border-radius: 999px;
+    }
+    .admin-shell:not(.mode-mobile) > .admin-main,
+    .admin-shell:not(.mode-mobile) > .admin-content-wrap {
+      height: 100vh !important;
+      max-height: 100vh !important;
+      overflow-y: auto !important;
+      overflow-x: hidden !important;
+      overscroll-behavior: contain;
+      flex: 1 1 auto !important;
+      min-width: 0 !important;
+    }
   }
 </style>
 </body>
