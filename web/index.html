@@ -7786,10 +7786,12 @@
       };
 
       const CUSTODY_BADGE = {
-        AWAITING_DEPOSIT: ['Awaiting Physical Deposit', 'b-amber'],
-        RECEIVED_BY_ADMIN: ['In BIET Admin Custody', 'b-sky'],
-        READY_FOR_COLLECTION: ['Ready for In-Person Collection', 'b-indigo'],
-        RETURNED: ['Physically Returned', 'b-emerald'],
+        AWAITING_DEPOSIT: ['Yet to be brought', 'b-amber'],
+        RECEIVED_BY_ADMIN: ['Ready to collect', 'b-emerald'],
+        READY_FOR_COLLECTION: ['Ready to collect', 'b-emerald'],
+        RETURNED: ['Collected', 'b-slate'],
+        HANDED_OVER: ['Collected', 'b-slate'],
+        COLLECTED: ['Collected', 'b-slate'],
         UNCLAIMED_ESCALATED: ['Unclaimed Escalated', 'b-rose'],
         CANCELLED_NOT_DEPOSITED: ['Cancelled (Not Deposited)', 'b-slate'],
         ARCHIVED: ['Archived', 'b-slate'],
@@ -9794,10 +9796,12 @@
 
       function explainCustodyStatus(status) {
         const map = {
-          AWAITING_DEPOSIT: 'Waiting for Drop-Off — Please hand this item in at the BIET Admin Office Reception.',
-          RECEIVED_BY_ADMIN: 'In Admin Custody — Safely stored at the BIET Admin Office.',
-          READY_FOR_COLLECTION: 'Ready for Collection — Matched to an owner and awaiting pickup.',
-          RETURNED: 'Completed — Returned to its verified owner.',
+          AWAITING_DEPOSIT: 'Reported — awaiting drop-off at Admin Desk',
+          RECEIVED_BY_ADMIN: 'Verified at Admin Desk — ready to claim',
+          READY_FOR_COLLECTION: 'Verified at Admin Desk — ready to claim',
+          RETURNED: 'Collected — handed over to its verified owner.',
+          HANDED_OVER: 'Collected — handed over to its verified owner.',
+          COLLECTED: 'Collected — handed over to its verified owner.',
           UNCLAIMED_ESCALATED: 'Still Unclaimed — Held at the Admin Office for extended pickup.',
           CANCELLED_NOT_DEPOSITED: 'Cancelled — Item was not dropped off at the Admin Office.',
           ARCHIVED: 'Archived — Listing hidden from public view.',
@@ -10272,9 +10276,9 @@
 
       function renderStudentDashboard(user) {
         const isStaff = user.roleCode === 'TEACHING_STAFF' || user.roleCode === 'NON_TEACHING_STAFF';
-        const inCustodyCount = STATE.foundItems.filter((it) => ['RECEIVED_BY_ADMIN', 'READY_FOR_COLLECTION'].includes(it.custodyStatus)).length;
-        const awaitingDropOffCount = STATE.foundItems.filter((it) => it.custodyStatus === 'AWAITING_DEPOSIT').length;
-        const nearbyFound = STATE.foundItems.filter((it) => it.isPublicListed && it.custodyStatus !== 'CANCELLED_NOT_DEPOSITED').slice(0, 2);
+        const readyCount = STATE.foundItems.filter((it) => ['RECEIVED_BY_ADMIN', 'READY_FOR_COLLECTION'].includes(it.custodyStatus)).length;
+        const pendingCount = STATE.foundItems.filter((it) => it.custodyStatus === 'AWAITING_DEPOSIT').length;
+        const nearbyFound = STATE.foundItems.filter((it) => it.isPublicListed && it.custodyStatus !== 'CANCELLED_NOT_DEPOSITED' && it.custodyStatus !== 'ARCHIVED' && it.reportStatus !== 'ARCHIVED').slice(0, 2);
         const myClaims = STATE.claims.filter((c) => c.claimantId === user.id && !['REJECTED', 'WITHDRAWN', 'COMPLETED_RETURNED'].includes(c.claimStatus));
 
         const heroHtml = isStaff ? `
@@ -10305,7 +10309,7 @@
           <section class="role-hero-10k student-variant" data-hero-variant="student-welcome" aria-label="Student Welcome Hero">
             <div class="role-hero-corner-row">
               <span class="eyebrow-tag"><span class="eyebrow-dot"></span>STUDENT DESK · ${esc(user.institutionalId)}</span>
-              <span class="xsmall mono muted tabular-nums">${inCustodyCount} IN VAULT</span>
+              <span class="xsmall mono muted tabular-nums">${pendingCount > 0 ? `${readyCount} AT DESK · ${pendingCount} PENDING` : `${readyCount} READY TO COLLECT`}</span>
             </div>
             <h1 class="role-hero-title">Recover Lost Gear Across Campus</h1>
             <p class="role-hero-sub">Search verified Admin Desk holdings, file missing-item alerts, and claim ownership with private clues.</p>
@@ -10351,11 +10355,13 @@
             </div>
 
             <div class="cc-photo-grid-2">
-              ${nearbyFound.map((it) => `
+              ${nearbyFound.map((it) => {
+                const cb = CUSTODY_BADGE[it.custodyStatus] || [it.custodyStatus, 'b-slate'];
+                return `
                 <button type="button" class="cc-photo-card" data-open-item="${esc(it.id)}">
                   <div class="cc-photo-thumb" style="background-image:url('${it.photoUrl || STUDIO_PHOTOS.casio}');">
-                    <span class="badge ${it.custodyStatus === 'READY_FOR_COLLECTION' ? 'b-amber' : 'b-emerald'} no-dot" style="position:absolute;top:8px;left:8px;font-size:0.62rem;padding:2px 7px;">
-                      ${it.custodyStatus === 'READY_FOR_COLLECTION' ? 'Ready Pickup' : 'In Custody'}
+                    <span class="badge ${cb[1]} no-dot" style="position:absolute;top:8px;left:8px;font-size:0.62rem;padding:2px 7px;">
+                      ${esc(cb[0])}
                     </span>
                   </div>
                   <div class="cc-photo-body">
@@ -10365,7 +10371,7 @@
                     </div>
                   </div>
                 </button>
-              `).join('')}
+              `; }).join('')}
             </div>
 
             <div class="row-between">
@@ -10637,6 +10643,8 @@
                   </div>
                   ${renderBadge(CUSTODY_BADGE, pub.custodyStatus)}
                 </div>
+
+                ${explainCustodyStatus(pub.custodyStatus) ? `<div class="xsmall muted" style="margin-top:-6px;">${esc(explainCustodyStatus(pub.custodyStatus))}</div>` : ''}
 
                 <p style="color:var(--text-primary);line-height:1.6;">${esc(pub.publicDescription)}</p>
 
