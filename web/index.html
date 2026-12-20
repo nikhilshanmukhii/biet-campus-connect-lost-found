@@ -8427,8 +8427,6 @@
       }
 
       let STATE = createInitialState();
-      STATE.studentPreviewMode = false;
-      STATE.studentPreviewReturnRoute = null;
       if (!isDemoModeAllowed()) {
         STATE.users = [];
         STATE.lostReports = [];
@@ -9601,7 +9599,7 @@
         } else if (path.startsWith('/staff') && !isStaffUser(u)) {
           toast('Access denied: Staff workspace is restricted to Teaching & Non-Teaching Staff.');
           nextRoute = defaultRouteForUser(u);
-        } else if (!path.startsWith('/admin') && !path.startsWith('/owner') && path !== '/login' && isAdminUser(u) && !STATE.studentPreviewMode) {
+        } else if (!path.startsWith('/admin') && !path.startsWith('/owner') && path !== '/login' && isAdminUser(u)) {
           nextRoute = defaultRouteForUser(u);
         }
         if (STATE.route !== nextRoute) {
@@ -9652,7 +9650,7 @@
         const u = currentUser();
         if (!u) return;
         if (STATE.navBack.length === 0) {
-          const home = (isAdminUser(u) && !STATE.studentPreviewMode) ? '/admin/dashboard' : '/dashboard';
+          const home = isAdminUser(u) ? '/admin/dashboard' : '/dashboard';
           if (STATE.route !== home) navigate(home, { fromHistory: true });
           return;
         }
@@ -9931,8 +9929,6 @@
         STATE.showHiddenActivity = false;
         STATE.deletingIds = {};
         STATE.backups = [];
-        STATE.studentPreviewMode = false;
-        STATE.studentPreviewReturnRoute = null;
       }
 
       function signOut() {
@@ -9946,8 +9942,6 @@
         STATE.currentUserId = null;
         if (typeof _bietRealtimeStarted !== 'undefined') _bietRealtimeStarted = false;
         if (typeof _bietRealtimeTimer !== 'undefined' && _bietRealtimeTimer) { clearTimeout(_bietRealtimeTimer); _bietRealtimeTimer = null; }
-        STATE.studentPreviewMode = false;
-        STATE.studentPreviewReturnRoute = null;
         STATE.feedbackModalOpen = false;
         STATE.privacyModalOpen = false;
         STATE.navBack = [];
@@ -10505,19 +10499,11 @@
         const unread = getUserNotifications(user).filter((n) => !n.read).length;
         const isHome = STATE.route === '/dashboard';
         const isRootTab = ['/dashboard', '/browse', '/my-activity', '/profile'].includes(STATE.route);
-        const isPreviewingStudent = STATE.studentPreviewMode && (isAdminUser(user) || isOwnerUser(user));
-        const previewBannerHtml = isPreviewingStudent ? `
-          <div class="no-print" role="status" style="background:#141821;color:#FBFBF9;padding:8px 12px;display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:0.74rem;font-weight:700;border-bottom:2px solid #F5B800;">
-            <span style="min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${ic('eye', 13)} Student View Preview (${user.roleCode === 'SYSTEM_OWNER' ? 'Owner' : 'Admin'} permissions unchanged)</span>
-            <button type="button" class="btn btn-sm" data-action="exit-student-preview" style="min-height:28px;padding:3px 10px;border-radius:999px;background:#F5B800;color:#141821;border:none;font-size:0.71rem;font-weight:800;white-space:nowrap;flex-shrink:0;">Return to ${user.roleCode === 'SYSTEM_OWNER' ? 'Owner' : 'Admin'}</button>
-          </div>
-        ` : '';
 
         return `
-          <div class="student-shell" data-role-interface="mobile"${isPreviewingStudent ? ' data-preview-mode="student"' : ''}>
+          <div class="student-shell" data-role-interface="mobile">
             <a href="#main-content" class="skip-link">Skip to main content</a>
             <div class="student-app-frame">
-              ${previewBannerHtml}
               <header class="student-header no-print" role="banner">
                 <div class="header-inner">
                   ${isHome ? `
@@ -12007,10 +11993,6 @@
                     ${ic(effectiveDesktop ? 'smartphone' : 'monitor', 15)}
                     <span class="hide-xs">${effectiveDesktop ? 'Mobile' : 'Desktop'}</span>
                   </button>
-                  <button type="button" class="btn btn-sm btn-outline" data-action="enter-student-preview" title="Preview Student Mobile View (UI only — role &amp; RLS unchanged)">
-                    ${ic('eye', 15)}
-                    <span class="hide-xs">Student View</span>
-                  </button>
                   ${renderCrystalTopbarIcon('bell', 'data-nav="/admin/notifications" aria-label="Notifications' + (unread > 0 ? ' (' + unread + ' unread)' : '') + '" title="Notifications"', icSvg('bell', 16), 38, unread > 0)}
                 </div>
               </header>
@@ -12553,7 +12535,6 @@
                   ${renderCrystalTopbarIcon('feedback', 'data-action="open-feedback" aria-label="Portal Feedback" title="Portal Feedback"', icSvg('feedback', 16), 38, false)}
                   ${renderCrystalTopbarIcon('bell', 'data-nav="/admin/notifications" aria-label="Admin Notifications' + (unread > 0 ? ' (' + unread + ' unread)' : '') + '" title="Notifications"', icSvg('bell', 16), 38, unread > 0)}
                   <button type="button" class="admin-view-toggle-btn ${effectiveDesktop ? 'is-desktop' : ''}" data-action="toggle-admin-desktop" title="Toggle Desktop Site / Mobile View" style="padding:4px 8px;font-size:0.71rem;">${toggleIcon} ${effectiveDesktop ? 'Mobile' : 'Desktop'}</button>
-                  <button type="button" class="admin-view-toggle-btn" data-action="enter-student-preview" title="Preview Student Mobile View (UI only)" style="padding:4px 8px;font-size:0.71rem;">${ic('eye', 13)} Student</button>
                   <span class="badge b-amber no-dot">${user.roleCode === 'SYSTEM_OWNER' ? 'Owner' : 'Admin'}</span>
                 </div>
               </header>
@@ -12567,9 +12548,6 @@
                   ${renderCrystalTopbarIcon('bell', 'data-nav="/admin/notifications" aria-label="Admin Notifications' + (unread > 0 ? ' (' + unread + ' unread)' : '') + '" title="Notifications"', icSvg('bell', 16), 38, unread > 0)}
                   <button type="button" class="admin-view-toggle-btn ${effectiveDesktop ? 'is-desktop' : ''}" data-action="toggle-admin-desktop" title="Toggle between Desktop Site and Mobile View">
                     ${toggleIcon} ${effectiveDesktop ? 'Desktop Site: ON · Switch to Mobile' : 'Switch to Desktop Site'}
-                  </button>
-                  <button type="button" class="admin-view-toggle-btn" data-action="enter-student-preview" title="Preview Student Mobile View (UI only — role &amp; RLS unchanged)">
-                    ${ic('eye', 14)} Student View
                   </button>
                 </div>
               </div>
@@ -14684,20 +14662,7 @@
           return;
         }
 
-        if (STATE.studentPreviewMode && (isAdminUser(user) || isOwnerUser(user))) {
-          let pageHtml = '';
-          if (STATE.route === '/dashboard') pageHtml = renderStudentDashboard(user);
-          else if (STATE.route === '/browse') pageHtml = renderBrowsePage();
-          else if (STATE.route.startsWith('/items/')) pageHtml = renderItemDetailPage(user);
-          else if (STATE.route === '/report/lost') pageHtml = renderReportLostPage();
-          else if (STATE.route === '/report/found') pageHtml = renderReportFoundPage();
-          else if (STATE.route === '/my-activity') pageHtml = renderMyActivityPage(user);
-          else if (STATE.route === '/notifications') pageHtml = renderNotificationsPage(user);
-          else if (STATE.route === '/profile') pageHtml = renderProfilePage(user);
-          else pageHtml = renderStudentDashboard(user);
-
-          root.innerHTML = renderStudentShell(user, pageHtml);
-        } else if (isOwnerUser(user) && STATE.route.startsWith('/owner/')) {
+        if (isOwnerUser(user) && STATE.route.startsWith('/owner/')) {
           let pageHtml = '';
           if (STATE.route === '/owner/overview') pageHtml = renderOwnerOverviewPage();
           else if (STATE.route === '/owner/users') pageHtml = renderAdminUsersPage(user);
@@ -15769,23 +15734,6 @@
           render();
           if (typeof window !== 'undefined') window.scrollTo(0, 0);
           toast(currentlyDesktop ? 'Switched to Mobile View.' : 'Switched to Desktop Site view.');
-        }
-        else if (act === 'enter-student-preview') {
-          const u = currentUser();
-          if (!u || (!isAdminUser(u) && !isOwnerUser(u))) return;
-          STATE.studentPreviewReturnRoute = (STATE.route && (STATE.route.startsWith('/owner/') || STATE.route.startsWith('/admin/'))) ? STATE.route : defaultRouteForUser(u);
-          STATE.studentPreviewMode = true;
-          STATE.adminSidebarOpen = false;
-          navigate('/dashboard');
-          toast('Student View Preview active (UI only — permissions unchanged).');
-        }
-        else if (act === 'exit-student-preview') {
-          const u = currentUser();
-          STATE.studentPreviewMode = false;
-          const back = STATE.studentPreviewReturnRoute || defaultRouteForUser(u);
-          STATE.studentPreviewReturnRoute = null;
-          navigate(back);
-          toast('Returned to ' + (u && u.roleCode === 'SYSTEM_OWNER' ? 'Owner' : 'Admin') + ' View.');
         }
         else if (act === 'claims-mobile-back') { STATE.mobileClaimShowDetail = false; render(); }
         else if (act === 'open-create-user') { STATE.createUserModalOpen = true; renderModals(); }
