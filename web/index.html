@@ -20577,11 +20577,17 @@ html[data-theme="dark"] .admin-shell{--g:rgba(30,38,58,.55);--e:rgba(255,255,255
   @media (min-width: 521px) {
     .student-shell {
       padding: 20px 16px 28px !important;
+      height: 100dvh !important;
+      overflow: hidden !important;
     }
     .student-app-frame {
       width: 100% !important;
       max-width: 420px !important;
-      min-height: calc(100dvh - 48px) !important;
+      height: 100% !important;
+      max-height: 100% !important;
+      min-height: 0 !important;
+      display: flex !important;
+      flex-direction: column !important;
       border-radius: 34px !important;
       background: var(--glass) !important;
       border: 1px solid var(--bd) !important;
@@ -20589,18 +20595,33 @@ html[data-theme="dark"] .admin-shell{--g:rgba(30,38,58,.55);--e:rgba(255,255,255
         inset 0 1px 0 rgba(255, 255, 255, 0.22),
         0 28px 70px -24px rgba(5, 6, 15, 0.34) !important;
       overflow-x: clip !important;
+      overflow-y: hidden !important;
       transform: none !important;
       backdrop-filter: none !important;
       -webkit-backdrop-filter: none !important;
     }
-
     .student-shell .student-header {
       border-radius: 34px 34px 0 0 !important;
+      flex-shrink: 0 !important;
+    }
+    .student-shell .student-main {
+      flex: 1 1 auto !important;
+      min-height: 0 !important;
+      overflow-y: auto !important;
+      overflow-x: clip !important;
+      padding-bottom: 24px !important;
     }
     .student-shell .mobile-bottom-nav {
-      width: min(392px, calc(100% - 28px)) !important;
-      left: 50% !important;
-      transform: translateX(-50%) !important;
+      position: sticky !important;
+      bottom: 14px !important;
+      left: auto !important;
+      right: auto !important;
+      transform: none !important;
+      margin: 12px auto 14px !important;
+      width: calc(100% - 28px) !important;
+      max-width: 392px !important;
+      flex-shrink: 0 !important;
+      z-index: 40 !important;
     }
   }
 
@@ -20609,18 +20630,26 @@ html[data-theme="dark"] .admin-shell{--g:rgba(30,38,58,.55);--e:rgba(255,255,255
       padding: 0 !important;
       width: 100% !important;
       max-width: 100% !important;
+      height: auto !important;
+      min-height: 100dvh !important;
+      overflow: visible !important;
     }
     .student-app-frame {
       width: 100% !important;
       max-width: 100% !important;
+      height: auto !important;
+      max-height: none !important;
       min-height: 100dvh !important;
       border-radius: 0 !important;
+      margin: 0 !important;
       border-left: none !important;
       border-right: none !important;
       border-top: none !important;
       padding: 0 !important;
       background: transparent !important;
       box-shadow: none !important;
+      overflow-x: clip !important;
+      overflow-y: visible !important;
       transform: none !important;
       backdrop-filter: none !important;
       -webkit-backdrop-filter: none !important;
@@ -20628,17 +20657,21 @@ html[data-theme="dark"] .admin-shell{--g:rgba(30,38,58,.55);--e:rgba(255,255,255
     .student-shell .student-header {
       border-radius: 0 !important;
     }
-    .student-shell .mobile-bottom-nav {
-      width: calc(100% - 20px) !important;
-      max-width: 400px !important;
-      left: 50% !important;
-      transform: translateX(-50%) !important;
+    .student-shell .student-main {
+      overflow-y: visible !important;
+      padding-bottom: calc(108px + env(safe-area-inset-bottom, 0px)) !important;
     }
-  }
-
-  .student-shell .student-main {
-    padding-bottom: 108px !important;
-    overflow-x: visible !important;
+    .student-shell .mobile-bottom-nav {
+      position: fixed !important;
+      left: 12px !important;
+      right: 12px !important;
+      bottom: calc(12px + env(safe-area-inset-bottom, 0px)) !important;
+      width: auto !important;
+      max-width: 400px !important;
+      margin: 0 auto !important;
+      transform: none !important;
+      z-index: 40 !important;
+    }
   }
 
   /* Frosted Glass Header & Modals */
@@ -20854,10 +20887,8 @@ html[data-theme="dark"] .admin-shell{--g:rgba(30,38,58,.55);--e:rgba(255,255,255
     background-color: var(--surf2) !important;
   }
 
-  /* Floating Pill Bottom Dock + Enhanced 30x3.5px Active Glow Line */
+  /* Floating Pill Bottom Dock + Enhanced Active Glow Line (positioning scoped by viewport media query above) */
   .student-shell .mobile-bottom-nav {
-    position: fixed !important;
-    bottom: 14px !important;
     z-index: 40 !important;
     padding: 0 !important;
     background: transparent !important;
