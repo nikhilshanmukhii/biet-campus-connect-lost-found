@@ -2,7 +2,7 @@
 'use strict';
 
 const APP_ORIGIN = 'https://biet-campus-connect.vercel.app';
-const SHELL_CACHE = 'biet-lf-shell-v12';
+const SHELL_CACHE = 'biet-lf-shell-v13';
 const SHELL_ASSETS = [
   '/',
   '/manifest.webmanifest',
@@ -69,10 +69,30 @@ self.addEventListener('activate', function (event) {
 self.addEventListener('fetch', function (event) {
   if (!isCacheableShellRequest(event.request)) return;
 
-  const isNav = event.request.mode === 'navigate';
+  const isNav = event.request.mode === 'navigate' || new URL(event.request.url).pathname === '/' || new URL(event.request.url).pathname === '/index.html';
   const cacheKey = isNav ? '/' : event.request;
 
-  // Stale-while-revalidate for static shell & instant repeat opens
+  // Network-First (no-store) for HTML navigations so users always get the latest live build
+  if (isNav) {
+    event.respondWith(
+      fetch(event.request, { cache: 'no-store' }).then(function (res) {
+        if (res && res.ok && res.type === 'basic') {
+          const clone = res.clone();
+          caches.open(SHELL_CACHE).then(function (cache) {
+            cache.put(cacheKey, clone).catch(function () { return undefined; });
+          });
+        }
+        return res;
+      }).catch(function () {
+        return caches.open(SHELL_CACHE).then(function (cache) {
+          return cache.match(cacheKey);
+        });
+      })
+    );
+    return;
+  }
+
+  // Stale-while-revalidate for static assets (/assets/*, icons)
   event.respondWith(
     caches.open(SHELL_CACHE).then(function (cache) {
       return cache.match(cacheKey).then(function (cached) {

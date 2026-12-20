@@ -7064,7 +7064,7 @@
         if (!cfg.valid || !window.supabase || typeof window.supabase.createClient !== 'function') return null;
         if (!sb) {
           sb = window.supabase.createClient(cfg.url, cfg.publishableKey, {
-            auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true }
+            auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true, storage: window.localStorage }
           });
         }
         return sb;
@@ -8391,7 +8391,7 @@
           loginActivityFilter: 'ALL',
           loginActivityQuery: '',
           loginEmailDrawerOpen: false,
-          showDropoffPhotos: false,
+          showDropoffPhotos: true,
           dropoffPhotoModalItemId: null,
           signedPhotoCache: {},
           pushEnabled: false,
@@ -9743,17 +9743,27 @@
         };
       }
 
+      function getCategoryFallbackIcon(catId) {
+        const name = String(getCatName(catId) || '').toLowerCase();
+        if (name.includes('electr') || name.includes('phone') || name.includes('laptop') || name.includes('bud') || name.includes('calc')) return 'smartphone';
+        if (name.includes('id') || name.includes('card') || name.includes('wallet')) return 'idCard';
+        if (name.includes('key')) return 'key';
+        if (name.includes('bag') || name.includes('back')) return 'briefcase';
+        if (name.includes('book') || name.includes('note') || name.includes('doc')) return 'fileText';
+        return 'box';
+      }
+
       function renderPilotManagementPanel(allowCapacityEdit) {
         const m = getPilotMetrics();
         const modeLive = window.BIET_DATA_LAYER && window.BIET_DATA_LAYER.isLive();
         return `
-          <section class="card stack-md" style="border-left:4px solid ${m.isCompliant ? 'var(--success-600)' : 'var(--danger-600)'};">
+          <section class="card stack-md" style="border-left:4px solid ${m.isCompliant ? 'var(--success-600)' : '#D97706'};">
             <div class="row-between" style="flex-wrap:wrap;gap:10px;">
               <div>
                 <div class="row" style="gap:8px;flex-wrap:wrap;">
                   <h2 style="font-size:1rem;font-weight:800;">Campus Account Capacity &amp; Governance</h2>
-                  <span class="badge ${m.isCompliant ? 'b-green' : 'b-red'}">${m.isCompliant ? 'Capacity Compliant' : 'Action Required'}</span>
-                  <span class="badge b-amber">${modeLive ? 'Live Registered Accounts' : 'Demo Fixture'}</span>
+                  <span class="badge ${m.isCompliant ? 'b-green' : 'b-amber'}">${m.isCompliant ? 'Capacity Compliant' : 'Setup Pending'}</span>
+                  <span class="badge b-indigo">${modeLive ? 'Live Registered Accounts' : 'Demo Fixture'}</span>
                 </div>
                 <p class="xsmall muted" style="margin-top:3px;">
                   Campus quota excludes separate System Owner accounts. Suspended campus accounts still occupy capacity.
@@ -9761,6 +9771,7 @@
                 </p>
               </div>
               <div class="row" style="gap:6px;flex-wrap:wrap;">
+                ${m.activeAdminCount === 0 ? `<button type="button" class="btn btn-sm btn-outline" data-nav="/owner/users" style="border-radius:999px;font-weight:700;">Assign Admin →</button>` : ''}
                 <span class="badge b-indigo no-dot" style="font-size:0.78rem;padding:5px 12px;">Campus Capacity: 5,000</span>
               </div>
             </div>
@@ -9794,8 +9805,8 @@
               </div>
               <div class="card-subtle" style="padding:12px;">
                 <div class="xsmall muted">Active Administrators</div>
-                <div style="font-size:1.35rem;font-weight:800;color:${m.activeAdminCount === 1 ? 'var(--success-700)' : 'var(--danger-700)'};">${m.activeAdminCount} / 1</div>
-                <div class="xsmall muted">${m.activeAdmin ? esc(m.activeAdmin.fullName + ' (' + m.activeAdmin.institutionalId + ')') : 'No active Admin assigned!'}</div>
+                <div style="font-size:1.35rem;font-weight:800;color:${m.activeAdminCount === 1 ? 'var(--success-700)' : '#92400E'};">${m.activeAdminCount} / 1</div>
+                <div class="xsmall muted">${m.activeAdmin ? esc(m.activeAdmin.fullName + ' (' + m.activeAdmin.institutionalId + ')') : `<button type="button" data-nav="/owner/users" style="background:none;border:none;padding:0;color:#4F46E5;font-weight:700;cursor:pointer;font-size:inherit;">Assign Admin →</button>`}</div>
               </div>
               <div class="card-subtle" style="padding:12px;">
                 <div class="xsmall muted">System Owner (Separate)</div>
@@ -10651,8 +10662,8 @@
                 const thumbUrl = getDropoffPhotoUrl(it) || (isDemoModeAllowed() ? getDefaultPhotoForCategory(it.categoryId, false) : '');
                 return `
                 <button type="button" class="cc-photo-card" data-open-item="${esc(it.id)}">
-                  <div class="cc-photo-thumb" style="${thumbUrl ? `background-image:url('${thumbUrl}');` : 'background:rgba(148,163,184,0.12);display:flex;align-items:center;justify-content:center;color:var(--text-muted);'}">
-                    ${thumbUrl ? '' : `<span class="xsmall muted">${isDropoffPhotoPending(it) ? 'Loading…' : 'No photo'}</span>`}
+                  <div class="cc-photo-thumb" style="${thumbUrl ? `background-image:url('${thumbUrl}');` : 'background:linear-gradient(145deg,rgba(102,88,211,0.10),rgba(33,139,139,0.10));display:flex;align-items:center;justify-content:center;color:#475569;'}">
+                    ${thumbUrl ? '' : (isDropoffPhotoPending(it) ? `<span class="xsmall muted">Loading…</span>` : `<span style="width:42px;height:42px;border-radius:14px;background:rgba(255,255,255,0.78);border:1px solid rgba(11,18,32,0.08);display:inline-flex;align-items:center;justify-content:center;color:#1E293B;">${ic(getCategoryFallbackIcon(it.categoryId), 20)}</span>`)}
                     <span class="badge ${cb[1]} no-dot" style="position:absolute;top:8px;left:8px;font-size:0.62rem;padding:2px 7px;">
                       ${esc(cb[0])}
                     </span>
@@ -12172,11 +12183,6 @@
       }
 
       function renderOwnerGovernancePage() {
-        const totalUsers = STATE.users.length;
-        const activeAdmins = STATE.users.filter((u) => u.roleCode === 'ADMIN' && u.status === 'ACTIVE').length;
-        const inCustody = STATE.foundItems.filter((i) => !isHiddenOrArchived(i) && ['RECEIVED_BY_ADMIN', 'STORED'].includes(i.custodyStatus)).length;
-        const returnedCnt = STATE.foundItems.filter((i) => !isHiddenOrArchived(i) && i.custodyStatus === 'RETURNED').length;
-        const pendingFlags = STATE.reportFlags.filter((f) => f.status === 'PENDING').length;
         const modeLive = window.BIET_DATA_LAYER && window.BIET_DATA_LAYER.isLive();
 
         const roleCounts = ['STUDENT', 'TEACHING_STAFF', 'NON_TEACHING_STAFF', 'ADMIN', 'SYSTEM_OWNER'].map((rc) => ({
@@ -12190,15 +12196,13 @@
             <div class="page-header">
               <div>
                 <h1 class="page-title">Capacity &amp; Governance</h1>
-                <p class="page-sub">Campus account capacity, institutional role distribution, audit trail, and platform diagnostics.</p>
+                <p class="page-sub">Campus account capacity, institutional role distribution, and recent audit trail.</p>
               </div>
               <div class="row" style="gap:8px;flex-wrap:wrap;">
                 <button type="button" class="btn btn-outline" data-nav="/owner/health">${ic('server', 15)} Run Health Check</button>
                 <button type="button" class="btn btn-primary" data-nav="/admin/users">${ic('users', 15)} Manage Roles</button>
               </div>
             </div>
-
-            ${renderOverviewQuickActions()}
 
             ${!modeLive ? `
               <div class="card-subtle" style="border-left:4px solid var(--gold-500);padding:12px 14px;">
@@ -12208,28 +12212,6 @@
             ` : ''}
 
             ${renderPilotManagementPanel(true)}
-            <div class="kpi-grid">
-              <button type="button" class="card kpi-card kpi-card-btn" data-nav="/owner/users">
-                <div class="xsmall muted">Campus Pilot Accounts</div>
-                <div class="kpi-val">${getPilotMetrics().campusTotal} / ${getPilotMetrics().maxCampus}</div>
-                <div class="xsmall muted">${activeAdmins} / 1 Admin · +1 Owner</div>
-              </button>
-              <button type="button" class="card kpi-card kpi-card-btn" data-nav="/owner/oversight">
-                <div class="xsmall muted">Custody &amp; Handovers</div>
-                <div class="kpi-val">${inCustody}</div>
-                <div class="xsmall muted">${returnedCnt} Verified Returns</div>
-              </button>
-              <button type="button" class="card kpi-card kpi-card-btn" data-nav="/owner/audit">
-                <div class="xsmall muted">Audit Log Entries</div>
-                <div class="kpi-val">${STATE.adminLogs.length}</div>
-                <div class="xsmall muted">Append-Only Ledger</div>
-              </button>
-              <button type="button" class="card kpi-card kpi-card-btn" data-nav="/owner/feedback">
-                <div class="xsmall muted">Open Flags &amp; Feedback</div>
-                <div class="kpi-val">${pendingFlags}</div>
-                <div class="xsmall muted">${STATE.feedbacks.length} Voluntary Feedback</div>
-              </button>
-            </div>
 
             <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));gap:16px;">
               <section class="card stack-sm" style="min-width:0;">
@@ -12888,13 +12870,15 @@
                             ${r.physicalItemId && r.foundReportRef ? `<span class="code-chip">${esc(r.physicalItemId)}</span>` : ''}
                           </div>
                           <div class="row" style="gap:10px;margin-top:8px;align-items:center;flex-wrap:wrap;">
-                            ${showPhotos && photo ? `<img src="${esc(photo)}" alt="${esc(r.itemName)}" data-open-dropoff-photo="${esc(r.id)}" role="button" tabindex="0" style="width:56px;height:56px;border-radius:10px;object-fit:cover;border:1px solid var(--border);cursor:pointer;flex-shrink:0;" />` : ''}
+                            ${showPhotos && photo
+                              ? `<img src="${esc(photo)}" alt="${esc(r.itemName)}" data-open-dropoff-photo="${esc(r.id)}" role="button" tabindex="0" style="width:56px;height:56px;border-radius:12px;object-fit:cover;border:1px solid var(--border);cursor:pointer;flex-shrink:0;" />`
+                              : (showPhotos && !rawPhoto ? `<span aria-hidden="true" style="width:56px;height:56px;border-radius:12px;background:linear-gradient(145deg,rgba(102,88,211,0.10),rgba(33,139,139,0.10));border:1px solid rgba(11,18,32,0.08);display:inline-flex;align-items:center;justify-content:center;color:#334155;flex-shrink:0;">${ic(getCategoryFallbackIcon(r.categoryId), 20)}</span>` : '')}
                             <div style="min-width:0;flex:1;">
                               <h3 class="break-words" style="font-weight:700;margin:0;">${esc(r.itemName)}</h3>
                               ${!showPhotos ? (rawPhoto
                                 ? `<button type="button" class="btn btn-sm btn-outline" data-open-dropoff-photo="${esc(r.id)}" style="margin-top:5px;padding:3px 9px;font-size:0.74rem;border-radius:999px;">${ic('camera', 12)} View Photo</button>`
                                 : `<span class="badge b-slate no-dot" style="margin-top:5px;">No photo</span>`)
-                              : (!rawPhoto ? `<span class="badge b-slate no-dot" style="margin-top:4px;">No photo</span>` : (!photo ? `<span class="xsmall muted">Loading photo...</span>` : ''))}
+                              : (rawPhoto && !photo ? `<span class="xsmall muted">Loading photo...</span>` : '')}
                             </div>
                           </div>
                         </div>
@@ -12941,14 +12925,16 @@
                           </td>
                           <td>
                             <div class="row-nowrap" style="gap:10px;align-items:center;">
-                              ${showPhotos && photo ? `<img src="${esc(photo)}" alt="${esc(r.itemName)}" data-open-dropoff-photo="${esc(r.id)}" role="button" tabindex="0" style="width:56px;height:56px;border-radius:10px;object-fit:cover;border:1px solid var(--border);cursor:pointer;flex-shrink:0;" />` : ''}
+                              ${showPhotos && photo
+                                ? `<img src="${esc(photo)}" alt="${esc(r.itemName)}" data-open-dropoff-photo="${esc(r.id)}" role="button" tabindex="0" style="width:56px;height:56px;border-radius:12px;object-fit:cover;border:1px solid var(--border);cursor:pointer;flex-shrink:0;" />`
+                                : (showPhotos && !rawPhoto ? `<span aria-hidden="true" style="width:48px;height:48px;border-radius:12px;background:linear-gradient(145deg,rgba(102,88,211,0.10),rgba(33,139,139,0.10));border:1px solid rgba(11,18,32,0.08);display:inline-flex;align-items:center;justify-content:center;color:#334155;flex-shrink:0;">${ic(getCategoryFallbackIcon(r.categoryId), 19)}</span>` : '')}
                               <div style="min-width:0;">
                                 <div class="row" style="gap:8px;align-items:center;flex-wrap:wrap;">
                                   <strong>${esc(r.itemName)}</strong>
                                   ${!showPhotos ? (rawPhoto
                                     ? `<button type="button" class="btn btn-sm btn-outline" data-open-dropoff-photo="${esc(r.id)}" style="padding:2px 8px;font-size:0.72rem;border-radius:999px;">${ic('camera', 12)} View Photo</button>`
                                     : `<span class="badge b-slate no-dot" style="font-size:0.68rem;">No photo</span>`)
-                                  : (!rawPhoto ? `<span class="badge b-slate no-dot" style="font-size:0.68rem;">No photo</span>` : (!photo ? `<span class="xsmall muted">Loading...</span>` : ''))}
+                                  : (rawPhoto && !photo ? `<span class="xsmall muted">Loading...</span>` : '')}
                                 </div>
                                 <div class="xsmall muted" style="margin-top:2px;">${esc(getCatName(r.categoryId))}</div>
                               </div>
@@ -21021,7 +21007,55 @@ html[data-theme="dark"] .admin-shell{--g:rgba(30,38,58,.55);--e:rgba(255,255,255
 
   /* Admin & Owner hover polish */
 
-  /* Inner sub-rows, inputs, search bars, filter chips */
+  /* Frosted ISE Aurora Glass Header Cards on Owner & Admin */
+  .admin-shell .biet-dash-hero,
+  .admin-shell .admin-main .stack-lg > :first-child:has(h1, h2):not(.card, form, .biet-dash-hero) {
+    background:
+      radial-gradient(120% 100% at 0% 0%, rgba(102, 88, 211, 0.14), transparent 55%),
+      radial-gradient(100% 90% at 100% 100%, rgba(33, 139, 139, 0.12), transparent 60%),
+      radial-gradient(60% 80% at 75% 0%, rgba(245, 192, 74, 0.14), transparent 58%),
+      rgba(255, 255, 255, 0.84) !important;
+    backdrop-filter: blur(24px) saturate(1.5) !important;
+    -webkit-backdrop-filter: blur(24px) saturate(1.5) !important;
+    border: 1px solid rgba(11, 18, 32, 0.09) !important;
+    border-radius: 26px !important;
+    box-shadow:
+      inset 0 1px 0 rgba(255, 255, 255, 0.92),
+      0 24px 48px -28px rgba(102, 88, 211, 0.24),
+      0 8px 20px -12px rgba(11, 18, 32, 0.08) !important;
+    color: #0B1220 !important;
+  }
+  .admin-shell .biet-dash-hero :is(h1, h2),
+  .admin-shell .admin-main .page-title,
+  .admin-shell .admin-main .page-header :is(h1, h2),
+  .admin-shell .admin-main .stack-lg > :first-child:has(h1, h2):not(.card, form, .biet-dash-hero) :is(h1, h2, .page-title) {
+    color: #0B1220 !important;
+    -webkit-text-fill-color: #0B1220 !important;
+    background: none !important;
+  }
+  .admin-shell .biet-dash-hero :is(p, .muted),
+  .admin-shell .admin-main .stack-lg > :first-child:has(h1, h2):not(.card, form, .biet-dash-hero) :is(p, .muted) {
+    color: #475569 !important;
+  }
+  .admin-shell .biet-dash-kicker {
+    background: rgba(11, 18, 32, 0.06) !important;
+    color: #1E293B !important;
+    border-color: rgba(11, 18, 32, 0.10) !important;
+  }
+  .admin-shell .biet-dash-vault-pill {
+    background: rgba(255, 255, 255, 0.78) !important;
+    color: #0F172A !important;
+    border: 1px solid rgba(11, 18, 32, 0.10) !important;
+  }
+  .admin-shell .biet-dash-cta-ghost {
+    background: rgba(255, 255, 255, 0.78) !important;
+    color: #0F172A !important;
+    border: 1px solid rgba(11, 18, 32, 0.12) !important;
+  }
+  .admin-shell .biet-dash-cta-ghost:hover {
+    background: #FFFFFF !important;
+    border-color: rgba(102, 88, 211, 0.35) !important;
+  }
 
 </style>
 <script id="aurora-glass-interactions">
@@ -21034,6 +21068,27 @@ html[data-theme="dark"] .admin-shell{--g:rgba(30,38,58,.55);--e:rgba(255,255,255
     card.style.setProperty('--my', (e.clientY - r.top) + 'px');
   }, { passive: true });
 
+  // Safe auto-refresh Service Worker updater (never loops, never reloads on first install)
+  if ('serviceWorker' in navigator && /^https?:$/i.test(location.protocol)) {
+    (function () {
+      const hadController = Boolean(navigator.serviceWorker.controller);
+      let reloaded = false;
+      navigator.serviceWorker.addEventListener('controllerchange', function () {
+        if (!hadController || reloaded) return;
+        reloaded = true;
+        location.reload();
+      });
+      function checkSwUpdate() {
+        navigator.serviceWorker.getRegistration('/sw.js').then(function (reg) {
+          if (reg && typeof reg.update === 'function') reg.update().catch(function () {});
+        }).catch(function () {});
+      }
+      window.addEventListener('load', checkSwUpdate);
+      document.addEventListener('visibilitychange', function () {
+        if (document.visibilityState === 'visible') checkSwUpdate();
+      });
+    })();
+  }
 </script>
 
 </body>
