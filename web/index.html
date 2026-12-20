@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <meta name="theme-color" content="#0B1930" />
-  <script>document.documentElement.dataset.theme = 'light'; /* DARK_MODE_REENABLE_LATER */</script>
+  <script>(function(){document.documentElement.setAttribute('data-theme','light');try{localStorage.setItem('biet_theme','light');}catch(e){}})();</script>
   <link rel="manifest" href="/manifest.webmanifest" />
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='16' fill='%23141821'/%3E%3Crect x='8' y='8' width='48' height='48' rx='12' fill='%23F5B800'/%3E%3Ctext x='32' y='43' text-anchor='middle' font-family='Georgia,serif' font-size='32' font-weight='700' fill='%23141821'%3EB%3C/text%3E%3C/svg%3E" />
   <link rel="preconnect" href="https://aqufyvylyfeciijzkcrr.supabase.co" crossorigin />
@@ -7888,7 +7888,7 @@
           navForward: [],
           _skipHashSync: false,
           loginMode: 'login',
-          theme: 'light', /* DARK_MODE_REENABLE_LATER: restore localStorage/matchMedia */
+          theme: 'light',
           loginTheme: 'light',
           feedbackBannerDismissed: false,
           lostPhotoPreview: null,
@@ -8487,25 +8487,15 @@
         return u && (u.roleCode === 'TEACHING_STAFF' || u.roleCode === 'NON_TEACHING_STAFF');
       }
 
-      function applyTheme(theme) {
-        const next = 'light'; /* DARK_MODE_REENABLE_LATER: const next = theme === 'dark' ? 'dark' : 'light'; */
-        STATE.theme = next;
-        STATE.loginTheme = next;
+      function applyTheme() {
+        STATE.theme = 'light';
+        STATE.loginTheme = 'light';
         if (typeof document !== 'undefined' && document.documentElement) {
-          document.documentElement.setAttribute('data-theme', next);
+          document.documentElement.setAttribute('data-theme', 'light');
           const metaTheme = document.querySelector('meta[name="theme-color"]');
-          if (metaTheme) metaTheme.setAttribute('content', '#141821');
+          if (metaTheme) metaTheme.setAttribute('content', '#F5F6FA');
         }
-        /* DARK_MODE_REENABLE_LATER: try { localStorage.setItem('biet_theme', next); } catch (e) {} */
-      }
-
-      function renderCrystalThemeOrb(sizePx) {
-        const sz = sizePx || 38;
-        const lbl = STATE.theme === 'dark' ? 'Switch to Light Mode' : 'Switch to Dark Mode';
-        return '<button type="button" class="biet-crystal-orb-btn" data-orb-kind="theme" data-action="toggle-theme" aria-label="' + lbl + '" title="' + lbl + '" style="--biet-orb-sz:' + sz + 'px;">'
-          + '<canvas class="biet-crystal-orb-canvas" data-orb-kind="theme" width="180" height="180" aria-hidden="true"></canvas>'
-          + '<span class="biet-crystal-orb-fallback" aria-hidden="true">' + icSvg(STATE.theme === 'dark' ? 'moon' : 'sun', 15) + '</span>'
-          + '</button>';
+        try { localStorage.setItem('biet_theme', 'light'); } catch (e) {}
       }
 
       function renderCrystalTopbarIcon(kind, attrs, fallbackHtml, sizePx, hasUnread) {
@@ -8515,12 +8505,12 @@
         return '<button type="button" class="biet-crystal-orb-btn biet-crystal-icon-btn" data-orb-kind="' + kind + '"' + badgeAttr + ' ' + attrs + ' style="--biet-orb-sz:' + sz + 'px;">'
           + '<canvas class="biet-crystal-orb-canvas" data-orb-kind="' + kind + '" width="180" height="180" aria-hidden="true"></canvas>'
           + '<span class="biet-crystal-orb-fallback" aria-hidden="true">' + fallbackHtml + dotHtml + '</span>'
+          + (hasUnread ? '<span class="cc-red-dot" aria-hidden="true"></span>' : '')
           + '</button>';
       }
 
       function toggleTheme() {
-        applyTheme(STATE.theme === 'dark' ? 'light' : 'dark');
-        render();
+        applyTheme('light');
       }
 
       function humanizeLogText(str) {
@@ -10010,6 +10000,8 @@
         checkCircle: '<circle cx="12" cy="12" r="9"/><path d="m9 12 2 2 4-4"/>',
         clipboardCheck: '<rect width="8" height="4" x="8" y="2" rx="1"/><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/><path d="m9 14 2 2 4-4"/>',
         fileText: '<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><path d="M16 13H8M16 17H8M10 9H8"/>',
+        copy: '<rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/>',
+        idCard: '<rect width="20" height="14" x="2" y="5" rx="2"/><circle cx="8.5" cy="12" r="2"/><path d="M14 10h4M14 14h3"/>',
         settings: '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>',
         grid: '<rect width="7" height="7" x="3" y="3" rx="1.5"/><rect width="7" height="7" x="14" y="3" rx="1.5"/><rect width="7" height="7" x="14" y="14" rx="1.5"/><rect width="7" height="7" x="3" y="14" rx="1.5"/>',
         mapPin: '<path d="M20 10c0 6-8 12-8 12s-8-6-8-12a8 8 0 0 1 16 0Z"/><circle cx="12" cy="10" r="3"/>',
@@ -10241,7 +10233,7 @@
           <div class="policy-page-shell">
             <header class="policy-topbar">
               <a href="${esc(backPath)}" data-nav="${esc(backPath)}" class="policy-brand">
-                <img src="/assets/biet-logo.png" alt="BIET Davangere" style="width:38px;height:38px;object-fit:contain;padding:2px;border-radius:999px;background:#FFFFFF;border:1px solid rgba(15,23,42,0.08);flex-shrink:0;" />
+                <span class="biet-logo-halo" aria-label="BIET Davangere"><img src="/assets/biet-logo.png" alt="BIET Davangere" /></span>
                 <span>BIET Campus Connect</span>
               </a>
               <nav class="policy-tabs" aria-label="Policy Navigation">
@@ -10377,11 +10369,6 @@
                 <button type="button" class="btn btn-sm btn-outline" data-action="reset-demo" style="min-height:30px;border-radius:999px;padding:4px 10px;font-size:0.72rem;">${ic('refresh', 12)} Reset</button>
               </div>
             ` : ''}
-
-            <button type="button" class="biet-clean-theme-btn" data-action="toggle-theme" aria-label="Toggle light or dark mode" title="Toggle light / dark mode">
-              ${STATE.theme === 'dark' ? ic('sun', 17) : ic('moon', 17)}
-            </button>
-
             <main id="main-content" tabindex="-1" class="biet-clean-login-col">
               <div class="biet-clean-header">
                 <div class="biet-clean-emblem" aria-hidden="true">
@@ -10535,7 +10522,7 @@
                 <div class="header-inner">
                   ${isHome ? `
                     <div class="row-nowrap" style="gap:10px;min-width:0;flex:1;align-items:center;">
-                      <img src="/assets/biet-logo.png" alt="BIET Davangere" style="width:38px;height:38px;object-fit:contain;padding:2px;border-radius:999px;background:#FFFFFF;border:1px solid rgba(15,23,42,0.08);flex-shrink:0;" />
+                      <span class="biet-logo-halo" aria-label="BIET Davangere"><img src="/assets/biet-logo.png" alt="BIET Davangere" /></span>
                       <div class="header-title" style="font-size:0.98rem;font-weight:800;color:var(--text-primary);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0;flex:1;">${esc(user.fullName)}</div>
                     </div>
                   ` : isRootTab ? `
@@ -10550,7 +10537,6 @@
                   `}
 
                   <div class="row-nowrap" style="gap:6px;flex-shrink:0;">
-                    ${renderCrystalThemeOrb(38)}
                     ${renderCrystalTopbarIcon('feedback', 'data-action="open-feedback" aria-label="Optional Portal Feedback" title="Optional Feedback"', icSvg('feedback', 16), 38, false)}
                     ${renderCrystalTopbarIcon('bell', 'data-nav="/notifications" aria-label="Notifications' + (unread > 0 ? ' (' + unread + ' unread)' : '') + '" title="Notifications"', icSvg('bell', 16), 38, unread > 0)}
                     ${renderCrystalTopbarIcon('logout', 'data-action="logout" aria-label="Sign Out" title="Sign Out"', icSvg('logout', 15), 38, false)}
@@ -10602,7 +10588,7 @@
 
         const heroHtml = isStaff ? `
           <!-- $10k Staff Welcome Hero -->
-          <section class="role-hero-10k staff-variant" data-hero-variant="staff-welcome" aria-label="Staff Welcome Hero">
+          <section class="role-hero-10k staff-variant glow-ring glow-card" data-hero-variant="staff-welcome" aria-label="Staff Welcome Hero">
             <div class="role-hero-corner-row">
               <span class="eyebrow-tag"><span class="eyebrow-dot"></span>${esc(ROLE_NAMES[user.roleCode])} · ${esc(user.department)}</span>
               <span class="xsmall mono muted tabular-nums">${esc(user.institutionalId)}</span>
@@ -10625,7 +10611,7 @@
           </section>
         ` : `
           <!-- $10k Student Welcome Hero -->
-          <section class="role-hero-10k student-variant" data-hero-variant="student-welcome" aria-label="Student Welcome Hero">
+          <section class="role-hero-10k student-variant glow-ring glow-card" data-hero-variant="student-welcome" aria-label="Student Welcome Hero">
             <div class="role-hero-corner-row">
               <span class="eyebrow-tag"><span class="eyebrow-dot"></span>STUDENT DESK · ${esc(user.institutionalId)}</span>
               <span class="xsmall mono muted tabular-nums">${esc(heroCounterText)}</span>
@@ -11130,9 +11116,16 @@
             <div class="card stack-md" style="border-top:4px solid var(--success-600);">
               <span class="badge b-emerald" style="width:fit-content;">Submitted · Open</span>
               <h1 class="page-title">Your Lost Report Is Live</h1>
-              <div class="card-subtle row-between">
+              <div class="card-subtle row-between" style="flex-wrap:wrap;gap:8px;">
                 <span class="small muted">Reference ID</span>
-                <span class="code-chip" style="font-size:0.86rem;">${esc(createdRef)}</span>
+                <div class="row-nowrap" style="gap:6px;">
+                  <span class="code-chip" style="font-size:0.86rem;">${esc(createdRef)}</span>
+                  <button type="button" class="btn btn-sm btn-outline" data-copy-ref="${esc(createdRef)}" style="min-height:30px;padding:3px 10px;">${ic('copy', 13)} Copy</button>
+                </div>
+              </div>
+              <div class="banner banner-blue small">
+                ${ic('idCard', 16)}
+                <div class="banner-body">Bring your <strong>BIET College ID + Reference ID</strong> to BIET Admin Office Reception.</div>
               </div>
               <div class="card-subtle stack-xs small">
                 <strong>What happens next:</strong>
@@ -11173,10 +11166,13 @@
                 <div class="biet-chip-row" data-select-chip-group="lost-cat">
                   ${catChips.map((ch) => `<button type="button" class="biet-chip ${ch.value === defaultCatVal ? 'active' : ''}" data-select-target="lost-cat" data-select-val="${esc(ch.value)}">${esc(ch.label)}</button>`).join('')}
                 </div>
-                <select id="lost-cat" class="select" style="margin-top:8px;">
-                  ${activeCats.map((c) => `<option value="${c.id}">${esc(c.name)}</option>`).join('')}
-                  <option value="__OTHER__">Other (enter manually)</option>
-                </select>
+                <details class="biet-when-details" style="margin-top:6px;">
+                  <summary>More categories (dropdown)</summary>
+                  <select id="lost-cat" class="select" style="margin-top:8px;">
+                    ${activeCats.map((c) => `<option value="${c.id}">${esc(c.name)}</option>`).join('')}
+                    <option value="__OTHER__">Other (enter manually)</option>
+                  </select>
+                </details>
                 <div id="lost-cat-custom-wrap" class="hidden" style="margin-top:8px;">
                   <input id="lost-cat-custom" class="input" placeholder="Enter category name..." />
                 </div>
@@ -11187,10 +11183,13 @@
                 <div class="biet-chip-row" data-select-chip-group="lost-loc">
                   ${locChips.map((ch) => `<button type="button" class="biet-chip ${ch.value === defaultLocVal ? 'active' : ''}" data-select-target="lost-loc" data-select-val="${esc(ch.value)}">${esc(ch.label)}</button>`).join('')}
                 </div>
-                <select id="lost-loc" class="select" style="margin-top:8px;">
-                  ${activeLocs.map((l) => `<option value="${l.id}">${esc(l.name)}</option>`).join('')}
-                  <option value="__OTHER__">Other (enter manually)</option>
-                </select>
+                <details class="biet-when-details" style="margin-top:6px;">
+                  <summary>More campus locations (dropdown)</summary>
+                  <select id="lost-loc" class="select" style="margin-top:8px;">
+                    ${activeLocs.map((l) => `<option value="${l.id}">${esc(l.name)}</option>`).join('')}
+                    <option value="__OTHER__">Other (enter manually)</option>
+                  </select>
+                </details>
                 <div id="lost-loc-custom-wrap" class="hidden" style="margin-top:8px;">
                   <input id="lost-loc-custom" class="input" placeholder="Enter exact campus location..." />
                 </div>
@@ -11208,7 +11207,6 @@
                 <div class="field" style="margin-top:8px;">
                   <input id="lost-details" class="input" placeholder="e.g. Initials inside battery cover or keychain" />
                   <span class="helper">Hidden from public view to help verify ownership.</span>
-                  <span class="helper">Privacy tip: Do not upload photos showing Aadhaar numbers, ATM/card CVVs, passwords, or private IDs.</span>
                 </div>
               </details>
 
@@ -11225,14 +11223,17 @@
             <div class="card stack-md" style="border-top:4px solid var(--gold-500);">
               <span class="badge b-amber" style="width:fit-content;">Next Step · Drop Off at Admin Office</span>
               <h1 class="page-title">Found Report Registered</h1>
-              <div class="card-subtle row-between">
+              <div class="card-subtle row-between" style="flex-wrap:wrap;gap:8px;">
                 <span class="small muted">Reference ID</span>
-                <span class="code-chip" style="font-size:0.86rem;">${esc(res.reportRef)}</span>
+                <div class="row-nowrap" style="gap:6px;">
+                  <span class="code-chip" style="font-size:0.86rem;">${esc(res.reportRef)}</span>
+                  <button type="button" class="btn btn-sm btn-outline" data-copy-ref="${esc(res.reportRef)}" style="min-height:30px;padding:3px 10px;">${ic('copy', 13)} Copy</button>
+                </div>
               </div>
               <div class="banner banner-amber small">
                 ${ic('inbox', 18)}
                 <div class="banner-body">
-                  <strong>What happens next:</strong><br />
+                  <strong>Bring your BIET College ID + Reference ID to BIET Admin Office Reception.</strong><br />
                   1. Bring the item to the <strong>BIET Admin Office Reception</strong>.<br />
                   2. Staff will tag and store it safely.<br />
                   3. You can track its status in <strong>My Activity</strong>.
@@ -11283,10 +11284,13 @@
                 <div class="biet-chip-row" data-select-chip-group="found-cat">
                   ${catChips.map((ch) => `<button type="button" class="biet-chip ${ch.value === defaultCatVal ? 'active' : ''}" data-select-target="found-cat" data-select-val="${esc(ch.value)}">${esc(ch.label)}</button>`).join('')}
                 </div>
-                <select id="found-cat" class="select" style="margin-top:8px;">
-                  ${activeCats.map((c) => `<option value="${c.id}">${esc(c.name)}</option>`).join('')}
-                  <option value="__OTHER__">Other (enter manually)</option>
-                </select>
+                <details class="biet-when-details" style="margin-top:6px;">
+                  <summary>More categories (dropdown)</summary>
+                  <select id="found-cat" class="select" style="margin-top:8px;">
+                    ${activeCats.map((c) => `<option value="${c.id}">${esc(c.name)}</option>`).join('')}
+                    <option value="__OTHER__">Other (enter manually)</option>
+                  </select>
+                </details>
                 <div id="found-cat-custom-wrap" class="hidden" style="margin-top:8px;">
                   <input id="found-cat-custom" class="input" placeholder="Enter category name..." />
                 </div>
@@ -11297,10 +11301,13 @@
                 <div class="biet-chip-row" data-select-chip-group="found-loc">
                   ${locChips.map((ch) => `<button type="button" class="biet-chip ${ch.value === defaultLocVal ? 'active' : ''}" data-select-target="found-loc" data-select-val="${esc(ch.value)}">${esc(ch.label)}</button>`).join('')}
                 </div>
-                <select id="found-loc" class="select" style="margin-top:8px;">
-                  ${activeLocs.map((l) => `<option value="${l.id}">${esc(l.name)}</option>`).join('')}
-                  <option value="__OTHER__">Other (enter manually)</option>
-                </select>
+                <details class="biet-when-details" style="margin-top:6px;">
+                  <summary>More campus locations (dropdown)</summary>
+                  <select id="found-loc" class="select" style="margin-top:8px;">
+                    ${activeLocs.map((l) => `<option value="${l.id}">${esc(l.name)}</option>`).join('')}
+                    <option value="__OTHER__">Other (enter manually)</option>
+                  </select>
+                </details>
                 <div id="found-loc-custom-wrap" class="hidden" style="margin-top:8px;">
                   <input id="found-loc-custom" class="input" placeholder="Enter exact campus location..." />
                 </div>
@@ -11425,8 +11432,9 @@
                     <div class="card stack-md">
                       <div class="card-header-flex">
                         <div style="min-width:0;flex:1;">
-                          <div class="row" style="gap:6px;">
+                          <div class="row" style="gap:6px;align-items:center;flex-wrap:wrap;">
                             <span class="code-chip">${esc(c.claimRef)}</span>
+                            <button type="button" class="btn btn-sm btn-outline" data-copy-ref="${esc(c.claimRef)}" style="min-height:26px;padding:2px 8px;font-size:0.72rem;">${ic('copy', 12)} Copy</button>
                             ${it && it.physicalItemId ? `<span class="code-chip">${esc(it.physicalItemId)}</span>` : ''}
                           </div>
                           <h3 class="break-words" style="font-weight:700;font-size:1rem;margin-top:6px;">${esc(it ? it.itemName : 'Item')}</h3>
@@ -11437,6 +11445,12 @@
                         </div>
                       </div>
                       ${renderClaimStepper(c.claimStatus)}
+                      ${['VERIFICATION_PENDING', 'VERIFIED_READY'].includes(c.claimStatus) ? `
+                        <div class="banner banner-blue small">
+                          ${ic('idCard', 16)}
+                          <div class="banner-body">Bring your <strong>BIET College ID + Reference ID</strong> to BIET Admin Office Reception.</div>
+                        </div>
+                      ` : ''}
                       <p class="small muted break-words"><strong style="color:var(--text-primary);">Your Statement:</strong> ${esc(c.ownershipExplanation)}</p>
                       <div class="row" style="padding-top:8px;border-top:1px solid var(--border);">
                         <button type="button" class="btn btn-sm btn-navy" data-open-claim-chat="${esc(c.id)}">${ic('message', 14)} Private Messages (${c.messages.length})</button>
@@ -11672,7 +11686,7 @@
                 <div class="header-inner">
                   ${isHome ? `
                     <div class="row-nowrap" style="gap:10px;min-width:0;flex:1;align-items:center;">
-                      <img src="/assets/biet-logo.png" alt="BIET Davangere" style="width:38px;height:38px;object-fit:contain;padding:2px;border-radius:999px;background:#FFFFFF;border:1px solid rgba(15,23,42,0.08);flex-shrink:0;" />
+                      <span class="biet-logo-halo" aria-label="BIET Davangere"><img src="/assets/biet-logo.png" alt="BIET Davangere" /></span>
                       <div class="header-title" style="font-size:0.98rem;font-weight:800;color:var(--text-primary);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0;flex:1;">${esc(user.fullName)}</div>
                     </div>
                   ` : isRootTab ? `
@@ -11687,7 +11701,6 @@
                   `}
 
                   <div class="row-nowrap" style="gap:6px;flex-shrink:0;">
-                    ${renderCrystalThemeOrb(38)}
                     ${renderCrystalTopbarIcon('bell', 'data-nav="/notifications" aria-label="Notifications' + (unread > 0 ? ' (' + unread + ' unread)' : '') + '" title="Notifications"', icSvg('bell', 16), 38, unread > 0)}
                     ${renderCrystalTopbarIcon('logout', 'data-action="logout" aria-label="Sign Out" title="Sign Out"', icSvg('logout', 15), 38, false)}
                   </div>
@@ -11933,7 +11946,7 @@
           <aside class="admin-sidebar owner-sidebar no-print ${STATE.adminSidebarOpen ? 'open' : ''}">
             <div style="display:flex;align-items:center;justify-content:space-between;padding:16px 16px 14px;border-bottom:1px solid rgba(255,255,255,0.08);">
               <div class="row-nowrap" style="gap:10px;min-width:0;">
-                <img src="/assets/biet-logo.png" alt="BIET Davangere" style="width:38px;height:38px;object-fit:contain;padding:2px;border-radius:999px;background:#FFFFFF;border:1px solid rgba(15,23,42,0.08);flex-shrink:0;" />
+                <span class="biet-logo-halo" aria-label="BIET Davangere"><img src="/assets/biet-logo.png" alt="BIET Davangere" /></span>
                 <div style="min-width:0;">
                   <div style="font-weight:700;color:#fff;font-size:0.9rem;white-space:nowrap;">BIET Governance</div>
                   <span class="owner-role-tag">${ic('shield', 11)} System Owner</span>
@@ -11985,11 +11998,11 @@
               <header class="admin-topbar no-print" role="banner">
                 <div class="row-nowrap" style="gap:10px;min-width:0;">
                   <button type="button" class="btn btn-sm btn-outline admin-menu-btn" data-action="open-admin-sidebar" aria-label="Open governance menu">${ic('menu', 17)}</button>
+                  <span class="biet-logo-halo" style="width:32px;height:32px;" aria-label="BIET Davangere"><img src="/assets/biet-logo.png" alt="BIET Davangere" /></span>
                   <span style="font-weight:800;font-size:0.95rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">System Owner Governance</span>
                   <span class="mode-pill ${modeLive ? 'live' : ''}">${modeLive ? 'LIVE SUPABASE' : 'DEMO MODE'}</span>
                 </div>
                 <div class="row-nowrap" style="gap:8px;flex-shrink:0;">
-                  ${renderCrystalThemeOrb(38)}
                   <button type="button" class="btn btn-sm btn-outline" data-action="toggle-admin-desktop" title="Toggle Desktop or Mobile layout">
                     ${ic(effectiveDesktop ? 'smartphone' : 'monitor', 15)}
                     <span class="hide-xs">${effectiveDesktop ? 'Mobile' : 'Desktop'}</span>
@@ -12473,7 +12486,7 @@
           <aside class="admin-sidebar no-print ${STATE.adminSidebarOpen ? 'open' : ''}">
             <div style="display:flex;align-items:center;justify-content:space-between;padding:16px 16px 14px;border-bottom:1px solid rgba(255,255,255,0.08);">
               <div class="row-nowrap" style="gap:10px;min-width:0;">
-                <img src="/assets/biet-logo.png" alt="BIET Davangere" style="width:38px;height:38px;object-fit:contain;padding:2px;border-radius:999px;background:#FFFFFF;border:1px solid rgba(15,23,42,0.08);flex-shrink:0;" />
+                <span class="biet-logo-halo" aria-label="BIET Davangere"><img src="/assets/biet-logo.png" alt="BIET Davangere" /></span>
                 <div style="min-width:0;">
                   <div style="font-weight:700;color:#fff;font-size:0.92rem;white-space:nowrap;">BIET Admin Desk</div>
                   <div style="font-size:0.71rem;color:var(--gold-400);font-weight:600;">${user.roleCode === 'SYSTEM_OWNER' ? 'System Owner' : 'Administrator'}</div>
@@ -12530,14 +12543,13 @@
               <header class="admin-mobile-bar no-print" role="banner">
                 <div class="row-nowrap" style="gap:8px;min-width:0;flex:1;">
                   ${STATE.route === '/admin/inventory/new' ? `<button type="button" class="btn btn-sm btn-outline" data-action="nav-back" aria-label="Back">${ic('arrowLeft', 16)}</button>` : `<button type="button" class="btn btn-sm btn-outline" data-action="open-admin-sidebar" aria-label="Open admin sidebar">${ic('menu', 17)}</button>`}
-                  <img src="/assets/biet-logo.png" alt="BIET Davangere" style="width:38px;height:38px;object-fit:contain;padding:2px;border-radius:999px;background:#FFFFFF;border:1px solid rgba(15,23,42,0.08);flex-shrink:0;" />
+                  <span class="biet-logo-halo" aria-label="BIET Davangere"><img src="/assets/biet-logo.png" alt="BIET Davangere" /></span>
                   <strong style="font-size:0.9rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">
                     <span class="show-xs-only">BIET</span>
                     <span class="hide-xs">BIET Lost &amp; Found — Admin</span>
                   </strong>
                 </div>
                 <div class="row-nowrap" style="gap:6px;flex-shrink:0;">
-                  ${renderCrystalThemeOrb(38)}
                   ${renderCrystalTopbarIcon('feedback', 'data-action="open-feedback" aria-label="Portal Feedback" title="Portal Feedback"', icSvg('feedback', 16), 38, false)}
                   ${renderCrystalTopbarIcon('bell', 'data-nav="/admin/notifications" aria-label="Admin Notifications' + (unread > 0 ? ' (' + unread + ' unread)' : '') + '" title="Notifications"', icSvg('bell', 16), 38, unread > 0)}
                   <button type="button" class="admin-view-toggle-btn ${effectiveDesktop ? 'is-desktop' : ''}" data-action="toggle-admin-desktop" title="Toggle Desktop Site / Mobile View" style="padding:4px 8px;font-size:0.71rem;">${toggleIcon} ${effectiveDesktop ? 'Mobile' : 'Desktop'}</button>
@@ -12545,9 +12557,12 @@
                   <span class="badge b-amber no-dot">${user.roleCode === 'SYSTEM_OWNER' ? 'Owner' : 'Admin'}</span>
                 </div>
               </header>
-              <div class="admin-desktop-topbar no-print" style="justify-content:flex-end !important;">
+              <div class="admin-desktop-topbar no-print" style="justify-content:space-between !important;">
+                <div class="row-nowrap" style="gap:10px;min-width:0;">
+                  <span class="biet-logo-halo" style="width:32px;height:32px;" aria-label="BIET Davangere"><img src="/assets/biet-logo.png" alt="BIET Davangere" /></span>
+                  <span style="font-weight:800;font-size:0.92rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">BIET Admin Desk</span>
+                </div>
                 <div class="row-nowrap" style="gap:8px;">
-                  ${renderCrystalThemeOrb(38)}
                   ${renderCrystalTopbarIcon('feedback', 'data-action="open-feedback" aria-label="Portal Feedback" title="Portal Feedback"', icSvg('feedback', 16), 38, false)}
                   ${renderCrystalTopbarIcon('bell', 'data-nav="/admin/notifications" aria-label="Admin Notifications' + (unread > 0 ? ' (' + unread + ' unread)' : '') + '" title="Notifications"', icSvg('bell', 16), 38, unread > 0)}
                   <button type="button" class="admin-view-toggle-btn ${effectiveDesktop ? 'is-desktop' : ''}" data-action="toggle-admin-desktop" title="Toggle between Desktop Site and Mobile View">
@@ -13200,11 +13215,7 @@
                           ${activeClaim.claimStatus === 'CLAIM_SUBMITTED' || activeClaim.claimStatus === 'INFO_REQUESTED' ? `
                             <button type="button" class="btn btn-sm btn-outline" data-review-action="UNDER_REVIEW" data-claim-id="${esc(activeClaim.id)}">Mark Under Review</button>
                           ` : ''}
-                          ${activeClaim.claimStatus === 'UNDER_REVIEW' ? `
-                            <button type="button" class="btn btn-sm btn-emerald" data-review-action="APPROVE_FOR_VERIFICATION" data-claim-id="${esc(activeClaim.id)}">${ic('checkCircle', 14)} Approve for In-Person Verification</button>
-                          ` : `
-                            <button type="button" class="btn btn-sm btn-emerald" disabled title="Mark claim Under Review first before approving for in-person verification" style="opacity:0.55;cursor:not-allowed;">${ic('checkCircle', 14)} Approve (Review First)</button>
-                          `}
+                          <button type="button" class="btn btn-sm btn-emerald" data-review-action="APPROVE_FOR_VERIFICATION" data-claim-id="${esc(activeClaim.id)}">${ic('checkCircle', 14)} Approve for In-Person Verification</button>
                           <button type="button" class="btn btn-sm btn-danger" data-review-action="REJECT" data-claim-id="${esc(activeClaim.id)}">Reject Claim</button>
                         </div>
                         <div class="row">
@@ -15561,8 +15572,8 @@
             appendAdminLog(u, 'CLAIM_INFO_REQUESTED', clm.claimRef, 'Requested more information from claimant.');
             toast('Info requested from claimant.');
           } else if (act === 'APPROVE_FOR_VERIFICATION') {
-            if (clm.claimStatus !== 'UNDER_REVIEW') {
-              toast('Invalid state transition: mark claim UNDER_REVIEW before approving for in-person verification.');
+            if (!['CLAIM_SUBMITTED', 'UNDER_REVIEW', 'INFO_REQUESTED'].includes(clm.claimStatus)) {
+              toast('Invalid state transition for claim ' + clm.claimRef + '.');
               return;
             }
             if (it.custodyStatus === 'AWAITING_DEPOSIT') {
@@ -17890,9 +17901,7 @@
           STATE.authLifecycle = isDemoModeAllowed() ? 'DEMO' : 'SIGNED_OUT';
           if (initialPolicyRoute) {
             STATE.route = initialPolicyRoute;
-          } else if (isDemoModeAllowed() && typeof window.__BIET_SCREEN_BOOT__ === 'function') {
-            try { window.__BIET_SCREEN_BOOT__(STATE); } catch (e) { console.error(e); }
-          }
+        }
           render();
           return;
         }
@@ -18035,6 +18044,7 @@
           navigator.clipboard.writeText(val).then(function () {
             const lr = document.getElementById('live-region');
             if (lr) lr.textContent = 'Copied ' + val;
+            if (typeof toast === 'function') toast('Copied ' + val);
           }).catch(function () {});
         }
       });
@@ -19766,7 +19776,6 @@ html[data-theme="dark"] .admin-shell{--g:rgba(30,38,58,.55);--e:rgba(255,255,255
     color: #F8FAFC;
   }
   .biet-clean-theme-btn {
-    display: none !important; /* DARK_MODE_REENABLE_LATER */
     position: fixed;
     top: 18px;
     right: 18px;
@@ -20272,10 +20281,7 @@ html[data-theme="dark"] .admin-shell{--g:rgba(30,38,58,.55);--e:rgba(255,255,255
     color: #64748B;
   }
   html[data-theme="dark"] .biet-phone-privacy { color: #94A3B8; }
-  [data-action="toggle-theme"],
-  [data-orb-kind="theme"] {
-    display: none !important; /* DARK_MODE_REENABLE_LATER */
-  }
+  /* Theme toggle restored for Aurora & Glass staging preview */
 </style>
 <style id="desktop-independent-scroll">
   /* Independent Sidebar & Main Content scrolling on Desktop (> 768px) for Admin & Owner shells */
@@ -20398,5 +20404,551 @@ html[data-theme="dark"] .admin-shell{--g:rgba(30,38,58,.55);--e:rgba(255,255,255
     color: #94A3B8;
   }
 </style>
+
+<style id="biet-aurora-light-theme">
+  /* =========================================================================
+     BIET Lost & Found — Aurora Glass Light Theme
+     ========================================================================= */
+  @property --glow-angle {
+    syntax: '<angle>';
+    initial-value: 0deg;
+    inherits: false;
+  }
+
+  @keyframes borderSpin {
+    from { --glow-angle: 0deg; }
+    to   { --glow-angle: 360deg; }
+  }
+
+  @keyframes auroraDrift {
+    0%   { transform: translate3d(0%, 0%, 0) scale(1); }
+    50%  { transform: translate3d(-2.5%, 2%, 0) scale(1.06); }
+    100% { transform: translate3d(2%, -1.5%, 0) scale(1.03); }
+  }
+
+  /* Theme Tokens (Light & Dark) + Shared Accents */
+  :root,
+  html[data-theme="light"] {
+    --bg: #F5F6FA;
+    --surf: #FFFFFF;
+    --solid: #FFFFFF;
+    --surf2: #EDEFF6;
+    --ink: #0B1220;
+    --mute: #5C677E;
+    --bd: rgba(11, 18, 32, 0.10);
+    --glass: rgba(255, 255, 255, 0.84);
+    --grid: rgba(11, 18, 32, 0.055);
+    --gold: #F5C04A;
+    --a1: #6658D3;
+    --a2: #218B8B;
+    --cyan: #38BDF8;
+    --emerald: #3FD0A0;
+    --aurora-c3: rgba(245, 192, 74, 0.16);
+    --bg-app: var(--bg);
+    --surface: var(--surf);
+    --text-primary: var(--ink);
+    --text-secondary: var(--mute);
+    --text-muted: var(--mute);
+    --border: var(--bd);
+  }
+
+  html,
+  body {
+    background-color: var(--bg) !important;
+    color: var(--ink) !important;
+    min-height: 100dvh;
+    position: relative;
+  }
+
+  /* Ambient Aurora + Fading 26px Dot Grid (fixed behind app) */
+  body::before {
+    content: '';
+    position: fixed;
+    inset: -12%;
+    z-index: 0;
+    pointer-events: none;
+    background:
+      radial-gradient(46% 42% at 14% 12%, color-mix(in srgb, var(--a1) 24%, transparent), transparent 68%),
+      radial-gradient(42% 38% at 88% 18%, color-mix(in srgb, var(--a2) 22%, transparent), transparent 66%),
+      radial-gradient(40% 42% at 52% 90%, var(--aurora-c3), transparent 70%);
+    animation: auroraDrift 22s ease-in-out infinite alternate;
+    will-change: transform;
+  }
+
+  body::after {
+    content: '';
+    position: fixed;
+    inset: 0;
+    z-index: 0;
+    pointer-events: none;
+    background-image: radial-gradient(var(--grid) 1px, transparent 1.2px);
+    background-size: 26px 26px;
+    -webkit-mask-image: linear-gradient(#000, transparent 72%);
+    mask-image: linear-gradient(#000, transparent 72%);
+  }
+
+  #app-root,
+  #modal-root,
+  #toast-root {
+    position: relative;
+    z-index: 1;
+  }
+
+  /* Student Shell & Critical Responsive Mobile Fix */
+  .student-shell {
+    background: transparent !important;
+    background-image: none !important;
+    min-height: 100dvh;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    /* No transform or backdrop-filter here so fixed bottom dock never breaks on mobile */
+    transform: none !important;
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+  }
+
+  @media (min-width: 521px) {
+    .student-shell {
+      padding: 20px 16px 28px !important;
+    }
+    .student-app-frame {
+      width: 100% !important;
+      max-width: 420px !important;
+      min-height: calc(100dvh - 48px) !important;
+      border-radius: 34px !important;
+      background: var(--glass) !important;
+      border: 1px solid var(--bd) !important;
+      box-shadow:
+        inset 0 1px 0 rgba(255, 255, 255, 0.22),
+        0 28px 70px -24px rgba(5, 6, 15, 0.34) !important;
+      overflow-x: clip !important;
+      transform: none !important;
+      backdrop-filter: none !important;
+      -webkit-backdrop-filter: none !important;
+    }
+
+    .student-shell .student-header {
+      border-radius: 34px 34px 0 0 !important;
+    }
+    .student-shell .mobile-bottom-nav {
+      width: min(392px, calc(100% - 28px)) !important;
+      left: 50% !important;
+      transform: translateX(-50%) !important;
+    }
+  }
+
+  @media (max-width: 520px) {
+    .student-shell {
+      padding: 0 !important;
+      width: 100% !important;
+      max-width: 100% !important;
+    }
+    .student-app-frame {
+      width: 100% !important;
+      max-width: 100% !important;
+      min-height: 100dvh !important;
+      border-radius: 0 !important;
+      border-left: none !important;
+      border-right: none !important;
+      border-top: none !important;
+      padding: 0 !important;
+      background: transparent !important;
+      box-shadow: none !important;
+      transform: none !important;
+      backdrop-filter: none !important;
+      -webkit-backdrop-filter: none !important;
+    }
+    .student-shell .student-header {
+      border-radius: 0 !important;
+    }
+    .student-shell .mobile-bottom-nav {
+      width: calc(100% - 20px) !important;
+      max-width: 400px !important;
+      left: 50% !important;
+      transform: translateX(-50%) !important;
+    }
+  }
+
+  .student-shell .student-main {
+    padding-bottom: 108px !important;
+    overflow-x: visible !important;
+  }
+
+  /* Frosted Glass Header & Modals */
+  .student-shell .student-header,
+  .admin-topbar,
+  .admin-mobile-bar,
+  .modal-card {
+    background: var(--glass) !important;
+    backdrop-filter: blur(24px) saturate(1.6) !important;
+    -webkit-backdrop-filter: blur(24px) saturate(1.6) !important;
+    border-color: var(--bd) !important;
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.2), 0 10px 30px -18px rgba(5, 6, 15, 0.28) !important;
+  }
+
+  .student-shell .student-header {
+    position: sticky !important;
+    top: 0 !important;
+    z-index: 35 !important;
+    border-bottom: 1px solid var(--bd) !important;
+  }
+
+  /* BIET Logo — Contrast Backlight + Ambient Halo + Rotating Glow-Line Border */
+  .biet-logo-halo {
+    position: relative;
+    width: 38px;
+    height: 38px;
+    border-radius: 50%;
+    flex-shrink: 0;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    padding: 2.5px;
+    background: radial-gradient(circle, #FFFFFF 64%, #EEF3FF 100%);
+    box-shadow:
+      0 4px 14px -4px rgba(11, 25, 48, 0.24),
+      0 0 14px 1px rgba(245, 192, 74, 0.30);
+    isolation: isolate;
+  }
+
+  .biet-logo-halo::after {
+    content: '';
+    position: absolute;
+    inset: -1.75px;
+    border-radius: 50%;
+    padding: 1.75px;
+    background: conic-gradient(from var(--glow-angle), #F5C04A, #38BDF8, #6658D3, #F5C04A);
+    -webkit-mask:
+      linear-gradient(#000 0 0) content-box,
+      linear-gradient(#000 0 0);
+    -webkit-mask-composite: xor;
+    mask:
+      linear-gradient(#000 0 0) content-box,
+      linear-gradient(#000 0 0);
+    mask-composite: exclude;
+    animation: borderSpin 7s linear infinite;
+    pointer-events: none;
+  }
+
+  .biet-logo-halo > img {
+    width: 100%;
+    height: 100%;
+    border-radius: 50%;
+    object-fit: contain;
+    display: block;
+    background: #FFFFFF;
+  }
+
+  /* Real 3D WebGL Crystal Orbs preserved — no flat .biet-aurora-orb override */
+
+  /* Frosted Tinted Hero Card (26px) + Item/Filter Cards + Ambient Bottom Shadow */
+  .role-hero-10k {
+    position: relative;
+    border-radius: 26px !important;
+    border: 1px solid var(--bd) !important;
+    background:
+      radial-gradient(120% 90% at 0% 0%, color-mix(in srgb, var(--a1) 14%, transparent), transparent 55%),
+      radial-gradient(100% 80% at 100% 100%, color-mix(in srgb, var(--a2) 12%, transparent), transparent 60%),
+      var(--glass) !important;
+    backdrop-filter: blur(24px) saturate(1.6) !important;
+    -webkit-backdrop-filter: blur(24px) saturate(1.6) !important;
+    box-shadow:
+      inset 0 1px 0 rgba(255, 255, 255, 0.26),
+      0 24px 48px -30px color-mix(in srgb, var(--a1) 52%, transparent) !important;
+    overflow: hidden;
+  }
+
+  /* Gradient Hero Heading + 66px x 2.5px Gold Underline Sweep */
+  .role-hero-title {
+    background: linear-gradient(180deg, var(--ink) 18%, color-mix(in srgb, var(--ink) 56%, var(--a1)));
+    -webkit-background-clip: text;
+    background-clip: text;
+    color: transparent !important;
+    position: relative;
+    padding-bottom: 10px;
+  }
+
+  .role-hero-title::after {
+    content: '';
+    display: block;
+    width: 66px;
+    height: 2.5px;
+    margin-top: 8px;
+    border-radius: 999px;
+    background: linear-gradient(90deg, var(--gold), transparent);
+  }
+
+  /* Tinted Item & Filter Cards */
+  .card,
+  .cc-photo-card,
+  .item-card {
+    background:
+      radial-gradient(120% 100% at 0% 0%, color-mix(in srgb, var(--a1) 7%, transparent), transparent 55%),
+      var(--surf) !important;
+    border: 1px solid var(--bd) !important;
+    box-shadow:
+      inset 0 1px 0 rgba(255, 255, 255, 0.16),
+      0 24px 48px -30px rgba(5, 6, 15, 0.24) !important;
+  }
+
+  .cc-search-pill {
+    background: var(--glass) !important;
+    border: 1px solid var(--bd) !important;
+    backdrop-filter: blur(20px) saturate(1.5) !important;
+    -webkit-backdrop-filter: blur(20px) saturate(1.5) !important;
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.18), 0 14px 30px -22px rgba(11, 18, 32, 0.32) !important;
+  }
+
+  /* Report Lost & Report Found Tiles */
+  .hero-action-lost {
+    background:
+      radial-gradient(95% 85% at 0% 0%, color-mix(in srgb, var(--a1) 34%, transparent), transparent 58%),
+      radial-gradient(90% 80% at 100% 100%, color-mix(in srgb, var(--a2) 30%, transparent), transparent 62%),
+      linear-gradient(145deg, #111B36 0%, #17264A 100%) !important;
+    border: 1px solid rgba(255, 255, 255, 0.14) !important;
+    color: #FFFFFF !important;
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.18), 0 18px 34px -20px rgba(17, 27, 54, 0.72) !important;
+  }
+  .hero-action-lost .hero-tile-title,
+  .hero-action-lost .hero-tile-sub {
+    color: #FFFFFF !important;
+  }
+
+  .hero-action-found {
+    background:
+      radial-gradient(85% 80% at 100% 0%, rgba(255, 255, 255, 0.42), transparent 58%),
+      linear-gradient(145deg, #FACC15 0%, #EAB308 100%) !important;
+    border: 1px solid rgba(180, 130, 0, 0.28) !important;
+    color: #0B1220 !important;
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.65), 0 18px 34px -20px rgba(234, 179, 8, 0.56) !important;
+  }
+
+  .hero-action-found .hero-tile-title,
+  .hero-action-found .hero-tile-sub {
+    color: #0B1220 !important;
+  }
+
+  /* Animated Conic Glow Ring + Cursor-Following Spotlight */
+  .glow-ring {
+    position: relative;
+  }
+  .glow-ring::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    padding: 1.25px;
+    background: conic-gradient(from var(--glow-angle), var(--a1), var(--cyan), var(--gold), var(--a2), var(--a1));
+    -webkit-mask:
+      linear-gradient(#000 0 0) content-box,
+      linear-gradient(#000 0 0);
+    -webkit-mask-composite: xor;
+    mask:
+      linear-gradient(#000 0 0) content-box,
+      linear-gradient(#000 0 0);
+    mask-composite: exclude;
+    opacity: 0.62;
+    animation: borderSpin 11s linear infinite;
+    transition: opacity 0.22s ease;
+    pointer-events: none;
+    z-index: 2;
+  }
+  .glow-ring:hover::after {
+    opacity: 1;
+  }
+
+  .glow-card {
+    position: relative;
+    overflow: hidden;
+  }
+  .glow-card::before {
+    content: '';
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    pointer-events: none;
+    z-index: 1;
+    opacity: 0;
+    background: radial-gradient(
+      240px circle at var(--mx, 50%) var(--my, 50%),
+      color-mix(in srgb, var(--cyan) 14%, transparent),
+      transparent 65%
+    );
+    transition: opacity 0.24s ease;
+  }
+  .glow-card:hover::before {
+    opacity: 1;
+  }
+
+  /* Native .biet-glow-line inchworm snake-glide & .biet-tap-ring ripple preserved */
+
+  /* Soft aurora placeholder tint for photo-less cards */
+  .cc-photo-thumb {
+    background-color: var(--surf2) !important;
+  }
+
+  /* Floating Pill Bottom Dock + Enhanced 30x3.5px Active Glow Line */
+  .student-shell .mobile-bottom-nav {
+    position: fixed !important;
+    bottom: 14px !important;
+    z-index: 40 !important;
+    padding: 0 !important;
+    background: transparent !important;
+    border: none !important;
+    pointer-events: none;
+  }
+  .student-shell .cc-pill-dock {
+    pointer-events: auto;
+    border-radius: 999px !important;
+    background: var(--glass) !important;
+    backdrop-filter: blur(24px) saturate(1.6) !important;
+    -webkit-backdrop-filter: blur(24px) saturate(1.6) !important;
+    border: 1px solid var(--bd) !important;
+    box-shadow:
+      inset 0 1px 0 rgba(255, 255, 255, 0.22),
+      0 18px 42px -14px rgba(5, 6, 15, 0.36) !important;
+    padding: 6px 12px 8px !important;
+    position: relative !important;
+  }
+
+  .student-shell .cc-dock-btn {
+    position: relative !important;
+    color: var(--mute) !important;
+    padding-bottom: 9px !important;
+  }
+  .student-shell .cc-dock-btn > * {
+    position: relative;
+    z-index: 2;
+  }
+  .student-shell .cc-dock-btn.active {
+    color: var(--ink) !important;
+  }
+
+  .biet-glow-line {
+    display: block !important;
+    z-index: 3 !important;
+  }
+
+  /* Prevent earlier CSS blocks from adding a second bar over native .biet-glow-line */
+  .cc-pill-dock .cc-dock-btn.active::after,
+  .student-shell .cc-dock-btn.active::after,
+  .cc-pill-dock .cc-dock-btn.active::before,
+  .student-shell .cc-dock-btn.active::before {
+    content: none !important;
+    display: none !important;
+  }
+
+  /* Reduced Motion Accessibility */
+  @media (prefers-reduced-motion: reduce) {
+    body::before,
+    .biet-logo-halo::after,
+    .glow-ring::after {
+      animation: none !important;
+    }
+    .glow-ring::after,
+    .glow-card::before {
+      transition: none !important;
+    }
+  }
+
+  .biet-clean-login-root {
+    background: transparent !important;
+    padding: 32px 16px !important;
+  }
+
+  .biet-clean-theme-float {
+    position: fixed;
+    top: 18px;
+    right: 18px;
+    z-index: 35;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+  }
+  .biet-clean-login-col {
+    max-width: 420px !important;
+    width: calc(100% - 32px) !important;
+    padding: 36px 28px 28px !important;
+    border-radius: 28px !important;
+    margin: 24px auto !important;
+    background: rgba(255, 255, 255, 0.86) !important;
+    backdrop-filter: blur(24px) saturate(1.5) !important;
+    -webkit-backdrop-filter: blur(24px) saturate(1.5) !important;
+    border: 1px solid rgba(11, 18, 32, 0.09) !important;
+    box-shadow:
+      inset 0 1px 0 rgba(255, 255, 255, 0.95),
+      0 24px 60px -20px rgba(102, 88, 211, 0.18),
+      0 8px 24px -12px rgba(11, 18, 32, 0.08) !important;
+  }
+
+  .biet-clean-footer {
+    margin-top: 22px !important;
+    padding-top: 16px !important;
+    border-top: 1px solid rgba(11, 18, 32, 0.08);
+    text-align: center;
+  }
+
+  .biet-clean-footer-links {
+    margin-top: 8px !important;
+  }
+  @media (max-width: 640px) {
+    .biet-clean-login-col {
+      max-width: 420px !important;
+      width: calc(100% - 32px) !important;
+      padding: 36px 28px 28px !important;
+      margin: 56px auto 24px !important;
+    }
+  }
+
+  /* =========================================================================
+     Admin Desk & Owner Governance — Flush Frosted Top Pill Header (Light Mode)
+     ========================================================================= */
+  .admin-shell[data-role-interface="owner"] .admin-main {
+    padding-top: 0 !important;
+    padding-left: 0 !important;
+    padding-right: 0 !important;
+  }
+  .admin-shell[data-role-interface="owner"] .admin-topbar {
+    position: sticky !important;
+    top: 0 !important;
+    margin: 0 !important;
+    border-radius: 0 0 24px 24px !important;
+    z-index: 30 !important;
+    padding: 12px 22px !important;
+  }
+  .admin-shell .admin-desktop-topbar {
+    position: sticky !important;
+    top: 0 !important;
+    margin: 0 !important;
+    border-radius: 0 0 24px 24px !important;
+    z-index: 30 !important;
+    padding: 12px 22px !important;
+  }
+  .admin-shell .admin-content {
+    padding: 22px 24px 36px !important;
+  }
+
+  /* Frosted top pill header on Admin & Owner */
+
+  /* Admin & Owner primary cards, KPI cards, queues, audit panels, modals, governance sections */
+
+  /* Admin & Owner hover polish */
+
+  /* Inner sub-rows, inputs, search bars, filter chips */
+
+</style>
+<script id="aurora-glass-interactions">
+  // Subtle cursor-following radial spotlight (--mx, --my)
+  document.addEventListener('pointermove', function (e) {
+    var card = e.target && e.target.closest ? e.target.closest('.glow-card') : null;
+    if (!card) return;
+    var r = card.getBoundingClientRect();
+    card.style.setProperty('--mx', (e.clientX - r.left) + 'px');
+    card.style.setProperty('--my', (e.clientY - r.top) + 'px');
+  }, { passive: true });
+
+</script>
+
 </body>
 </html>
