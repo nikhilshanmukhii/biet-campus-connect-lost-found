@@ -11904,7 +11904,8 @@
           {
             title: 'Governance',
             items: [
-              { path: '/owner/overview', label: 'System Overview', icon: 'grid' },
+              { path: '/owner/overview', label: 'Daily Operations', icon: 'grid' },
+              { path: '/owner/governance', label: 'Capacity & Governance', icon: 'shield' },
               { path: '/owner/users', label: 'Users & Role Authority', icon: 'users' },
               { path: '/owner/oversight', label: 'Admin Oversight', icon: 'shieldCheck' },
             ],
@@ -12036,6 +12037,141 @@
       }
 
       function renderOwnerOverviewPage() {
+        const activeFound = STATE.foundItems.filter((i) => !isHiddenOrArchived(i));
+        const pendingDropoffs = activeFound.filter((i) => i.custodyStatus === 'AWAITING_DEPOSIT');
+        const pendingClaims = STATE.claims.filter((c) => ['CLAIM_SUBMITTED', 'UNDER_REVIEW', 'INFO_REQUESTED'].includes(c.claimStatus));
+        const readyHandovers = STATE.claims.filter((c) => ['VERIFICATION_PENDING', 'VERIFIED_READY'].includes(c.claimStatus));
+        const pendingFlags = STATE.reportFlags.filter((f) => f.status === 'PENDING').length;
+        const feedbackCount = (STATE.feedbacks || []).length;
+        const openFlagsTotal = pendingFlags + feedbackCount;
+
+        const actionQueue = [
+          ...pendingDropoffs.slice(0, 4).map((it) => ({
+            kind: 'Drop-Off',
+            badgeClass: 'b-amber',
+            title: it.itemName || 'Found Item',
+            ref: it.foundReportRef || it.id || '',
+            ts: it.foundAt || it.createdAt || '',
+            cta: 'Review Queue',
+            nav: '/admin/found-reports',
+          })),
+          ...pendingClaims.slice(0, 4).map((c) => {
+            const it = STATE.foundItems.find((i) => i.id === c.itemId);
+            return {
+              kind: 'Claim',
+              badgeClass: 'b-blue',
+              title: it ? it.itemName : 'Ownership Claim',
+              ref: c.claimRef || c.id || '',
+              ts: c.submittedAt || c.createdAt || c.updatedAt || '',
+              cta: 'Open Desk',
+              nav: '/admin/claims',
+            };
+          }),
+        ].slice(0, 6);
+
+        const custodyActivity = [
+          ...(STATE.receipts || []).slice(0, 4).map((r) => ({
+            title: 'Handover Completed',
+            detail: [r.receiptNumber, r.itemName, r.verifiedByAdminName].filter(Boolean).join(' · '),
+            ts: r.handedOverAt || r.issuedAt || r.ts || '',
+            nav: '/admin/returns',
+          })),
+          ...STATE.adminLogs
+            .filter((l) => /HANDOVER|RETURN|DEPOSIT|CLAIM|ITEM|CUSTODY|FOUND|RECEIPT/i.test(String(l.actionType || '')))
+            .slice(0, 5)
+            .map((l) => ({
+              title: formatActionCode(l.actionType),
+              detail: [l.actorName, l.summary].filter(Boolean).join(' · '),
+              ts: l.ts || '',
+              nav: '/owner/audit',
+            })),
+        ].slice(0, 6);
+
+        return `
+          <div class="stack-lg">
+            <div class="page-header">
+              <div>
+                <h1 class="page-title">Daily Operations</h1>
+                <p class="page-sub">Today's drop-offs, pending ownership claims, ready handovers, and recent custody activity.</p>
+              </div>
+              <div class="row" style="gap:8px;flex-wrap:wrap;">
+                <button type="button" class="btn btn-outline" data-nav="/owner/governance">${ic('shield', 15)} Capacity &amp; Governance</button>
+                <button type="button" class="btn btn-primary" data-nav="/admin/dashboard">${ic('layers', 15)} Open Admin Desk</button>
+              </div>
+            </div>
+
+            <div class="kpi-grid">
+              <button type="button" class="card kpi-card kpi-card-btn" data-nav="/admin/found-reports">
+                <div class="xsmall muted">Pending Drop-Offs</div>
+                <div class="kpi-val">${pendingDropoffs.length}</div>
+                <div class="xsmall muted">Awaiting physical deposit</div>
+              </button>
+              <button type="button" class="card kpi-card kpi-card-btn" data-nav="/admin/claims">
+                <div class="xsmall muted">Claims Awaiting Review</div>
+                <div class="kpi-val">${pendingClaims.length}</div>
+                <div class="xsmall muted">Submitted, review &amp; info</div>
+              </button>
+              <button type="button" class="card kpi-card kpi-card-btn" data-nav="/admin/returns">
+                <div class="xsmall muted">Ready for Handover</div>
+                <div class="kpi-val">${readyHandovers.length}</div>
+                <div class="xsmall muted">Approved for ID pickup</div>
+              </button>
+              <button type="button" class="card kpi-card kpi-card-btn" data-nav="/owner/feedback">
+                <div class="xsmall muted">Open Flags &amp; Feedback</div>
+                <div class="kpi-val">${openFlagsTotal}</div>
+                <div class="xsmall muted">${pendingFlags} flags · ${feedbackCount} feedback</div>
+              </button>
+            </div>
+
+            <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));gap:16px;">
+              <section class="card stack-sm" style="min-width:0;">
+                <div class="row-between" style="gap:8px;flex-wrap:wrap;">
+                  <h2 style="font-size:1rem;font-weight:800;">Action Needed Today</h2>
+                  <button type="button" class="btn btn-sm btn-outline" data-nav="/admin/found-reports">Review Queue</button>
+                </div>
+                <div class="stack-xs">
+                  ${actionQueue.length === 0 ? `
+                    <div class="card-subtle small muted" style="padding:18px 14px;text-align:center;">All caught up — no pending drop-offs or ownership claims waiting right now.</div>
+                  ` : actionQueue.map((item) => `
+                    <div class="card-subtle row-between" style="padding:10px 12px;gap:10px;flex-wrap:wrap;">
+                      <div style="min-width:0;flex:1;">
+                        <div class="row" style="gap:6px;align-items:center;flex-wrap:wrap;">
+                          <span class="badge ${item.badgeClass} no-dot">${esc(item.kind)}</span>
+                          <strong class="small" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${esc(item.title)}</strong>
+                        </div>
+                        <div class="xsmall muted" style="margin-top:2px;">${esc(item.ref)}${item.ts ? ' · ' + fmtDate(item.ts) : ''}</div>
+                      </div>
+                      <button type="button" class="btn btn-sm btn-outline" data-nav="${esc(item.nav)}" style="flex-shrink:0;">${esc(item.cta)}</button>
+                    </div>
+                  `).join('')}
+                </div>
+              </section>
+
+              <section class="card stack-sm" style="min-width:0;">
+                <div class="row-between" style="gap:8px;flex-wrap:wrap;">
+                  <h2 style="font-size:1rem;font-weight:800;">Recent Handovers &amp; Custody Activity</h2>
+                  <button type="button" class="btn btn-sm btn-outline" data-nav="/admin/returns">Open Desk</button>
+                </div>
+                <div class="stack-xs">
+                  ${custodyActivity.length === 0 ? `
+                    <div class="card-subtle small muted" style="padding:18px 14px;text-align:center;">No completed handovers or custody updates recorded yet.</div>
+                  ` : custodyActivity.map((ev) => `
+                    <button type="button" class="card-subtle" data-nav="${esc(ev.nav)}" style="padding:10px 12px;text-align:left;width:100%;cursor:pointer;border:1px solid var(--border);">
+                      <div class="row-between" style="gap:8px;">
+                        <strong class="xsmall">${esc(ev.title)}</strong>
+                        ${ev.ts ? `<span class="xsmall muted">${fmtDate(ev.ts)}</span>` : ''}
+                      </div>
+                      <div class="xsmall muted" style="margin-top:2px;">${esc(ev.detail || 'Custody record updated')}</div>
+                    </button>
+                  `).join('')}
+                </div>
+              </section>
+            </div>
+          </div>
+        `;
+      }
+
+      function renderOwnerGovernancePage() {
         const totalUsers = STATE.users.length;
         const activeAdmins = STATE.users.filter((u) => u.roleCode === 'ADMIN' && u.status === 'ACTIVE').length;
         const inCustody = STATE.foundItems.filter((i) => !isHiddenOrArchived(i) && ['RECEIVED_BY_ADMIN', 'STORED'].includes(i.custodyStatus)).length;
@@ -12053,8 +12189,8 @@
           <div class="stack-lg">
             <div class="page-header">
               <div>
-                <h1 class="page-title">System Governance Overview</h1>
-                <p class="page-sub">Institutional role authority, audit compliance, platform controls, and honest backend diagnostics.</p>
+                <h1 class="page-title">Capacity &amp; Governance</h1>
+                <p class="page-sub">Campus account capacity, institutional role distribution, audit trail, and platform diagnostics.</p>
               </div>
               <div class="row" style="gap:8px;flex-wrap:wrap;">
                 <button type="button" class="btn btn-outline" data-nav="/owner/health">${ic('server', 15)} Run Health Check</button>
@@ -14665,6 +14801,7 @@
         if (isOwnerUser(user) && STATE.route.startsWith('/owner/')) {
           let pageHtml = '';
           if (STATE.route === '/owner/overview') pageHtml = renderOwnerOverviewPage();
+          else if (STATE.route === '/owner/governance') pageHtml = renderOwnerGovernancePage();
           else if (STATE.route === '/owner/users') pageHtml = renderAdminUsersPage(user);
           else if (STATE.route === '/owner/oversight') pageHtml = renderOwnerOversightPage();
           else if (STATE.route === '/owner/settings') pageHtml = renderAdminSettingsPage();
@@ -18017,7 +18154,8 @@
         { label: 'Admin Claims Review', hash: '#/admin/claims', hint: 'Admin', roles: ['ADMIN', 'SYSTEM_OWNER'] },
         { label: 'Admin Returns & Receipts', hash: '#/admin/returns', hint: 'Admin', roles: ['ADMIN', 'SYSTEM_OWNER'] },
         { label: 'Admin Reports & Analytics', hash: '#/admin/reports', hint: 'Admin', roles: ['ADMIN', 'SYSTEM_OWNER'] },
-        { label: 'System Owner Overview', hash: '#/owner/overview', hint: 'Governance', roles: ['SYSTEM_OWNER'] },
+        { label: 'Owner Daily Operations', hash: '#/owner/overview', hint: 'Operations', roles: ['SYSTEM_OWNER'] },
+        { label: 'Capacity & Governance', hash: '#/owner/governance', hint: 'Governance', roles: ['SYSTEM_OWNER'] },
         { label: 'System Owner Users & Roles', hash: '#/owner/users', hint: 'Governance', roles: ['SYSTEM_OWNER'] },
         { label: 'System Owner Health & Supabase DB', hash: '#/owner/health', hint: 'Database', roles: ['SYSTEM_OWNER'] },
         { label: 'System Owner Audit Logs', hash: '#/owner/audit', hint: 'Governance', roles: ['SYSTEM_OWNER'] },

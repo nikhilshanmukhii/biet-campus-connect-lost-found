@@ -2,7 +2,7 @@
 'use strict';
 
 const APP_ORIGIN = 'https://biet-campus-connect.vercel.app';
-const SHELL_CACHE = 'biet-lf-shell-v11';
+const SHELL_CACHE = 'biet-lf-shell-v12';
 const SHELL_ASSETS = [
   '/',
   '/manifest.webmanifest',
