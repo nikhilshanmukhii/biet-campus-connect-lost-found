@@ -2,11 +2,14 @@
 'use strict';
 
 const APP_ORIGIN = 'https://biet-campus-connect.vercel.app';
-const SHELL_CACHE = 'biet-lf-shell-v13';
+const SHELL_CACHE = 'biet-lf-shell-v14';
 const SHELL_ASSETS = [
   '/',
   '/manifest.webmanifest',
-  '/manifest-icon.svg',
+  '/assets/icon-192.png',
+  '/assets/icon-512.png',
+  '/assets/favicon-32.png',
+  '/assets/apple-touch-icon.png',
   '/assets/biet-logo.png',
   '/assets/biet-crest.png',
   '/assets/biet-emblem.png',
@@ -133,8 +136,8 @@ self.addEventListener('push', function (event) {
 
   const options = {
     body: String(data.body || 'You have a new Lost & Found update.'),
-    icon: '/manifest-icon.svg',
-    badge: '/manifest-icon.svg',
+    icon: '/assets/icon-192.png',
+    badge: '/assets/icon-192.png',
     tag: String(data.tag || 'biet-update'),
     renotify: true,
     data: {
