@@ -7238,7 +7238,9 @@
           }
           if (isAdmin) {
             queries.push(['admin_logs', c.from('admin_logs').select('id, actor_id, actor_name, action_type, target_ref, detail, ts').order('ts', { ascending: false }).limit(lim)]);
-            queries.push(['user_sessions', c.rpc('biet_list_user_sessions', { p_limit: lim })]);
+          }
+          if (isOwner) {
+            queries.push(['user_sessions', c.rpc('biet_list_user_sessions', { p_limit: Math.max(lim, 500) })]);
           }
           if (isOwner) {
             queries.push(['backup_snapshots', c.from('backup_snapshots').select('id, created_by, row_count, sha256_hex, note, created_at').order('created_at', { ascending: false }).limit(50)]);
@@ -7588,7 +7590,8 @@
               url: cfg.url.replace(/\/+$/, ''),
               publishableKey: cfg.publishableKey,
               accessToken: sess.access_token,
-              userId: sess.user.id
+              userId: sess.user.id,
+              email: sess.user.email || ''
             };
           } catch (e) {
             return null;
@@ -7603,6 +7606,7 @@
               id: sessionId,
               user_id: userId,
               device_type: String(deviceType || 'Desktop'),
+              login_at: nowIso,
               started_at: nowIso,
               last_seen_at: nowIso,
               duration_seconds: 0,
@@ -7612,6 +7616,34 @@
           } catch (err) {
             return { ok: false, error: String(err && err.message ? err.message : err) };
           }
+        },
+        async fetchLiveRefreshScope(scope) {
+          const c = client();
+          if (!c) return { ok: false, mode: 'demo', error: 'Not connected to Supabase.' };
+          const out = {};
+          const errors = [];
+          const tasks = [];
+          if (scope === 'sessions' || scope === 'activity-tracker') {
+            tasks.push(['user_sessions', c.rpc('biet_list_user_sessions', { p_limit: 500 })]);
+          } else if (scope === 'activity-drawer') {
+            tasks.push(['user_sessions', c.rpc('biet_list_user_sessions', { p_limit: 500 })]);
+            tasks.push(['admin_logs', c.from('admin_logs').select('id, actor_id, actor_name, action_type, target_ref, detail, ts').order('ts', { ascending: false }).limit(200)]);
+            tasks.push(['found_items', c.rpc('biet_list_campus_found_catalog', { p_limit: 200, p_offset: 0 })]);
+            tasks.push(['lost_reports', c.rpc('biet_list_campus_lost_catalog', { p_limit: 200, p_offset: 0 })]);
+            tasks.push(['claims', c.from('claims').select('id, claim_ref, found_item_id, claimant_id, ownership_proof, evidence_object_path, claim_status, messages, created_at').order('created_at', { ascending: false }).limit(200)]);
+          } else if (scope === 'audit') {
+            tasks.push(['admin_logs', c.from('admin_logs').select('id, actor_id, actor_name, action_type, target_ref, detail, ts').order('ts', { ascending: false }).limit(200)]);
+          } else if (scope === 'overview-activity') {
+            tasks.push(['handover_receipts', c.from('handover_receipts').select('id, receipt_number, claim_id, found_item_id, claimant_id, verified_by_admin_id, id_card_checked, handover_notes, handed_over_at').order('handed_over_at', { ascending: false }).limit(50)]);
+            tasks.push(['admin_logs', c.from('admin_logs').select('id, actor_id, actor_name, action_type, target_ref, detail, ts').order('ts', { ascending: false }).limit(100)]);
+          }
+          const results = await Promise.allSettled(tasks.map((t) => t[1]));
+          results.forEach((r, idx) => {
+            const key = tasks[idx][0];
+            if (r.status === 'fulfilled' && !r.value.error) out[key] = r.value.data || [];
+            else errors.push(key + ': ' + (r.status === 'fulfilled' ? r.value.error.message : String(r.reason)));
+          });
+          return { ok: errors.length === 0, data: out, errors: errors };
         },
         async heartbeatUserSession(sessionId, durationSec) {
           const c = client();
@@ -8391,6 +8423,11 @@
           manPhotoError: null,
           loginActivityFilter: 'ALL',
           loginActivityQuery: '',
+          activityTrackerRange: 'ALL',
+          activityTrackerSort: 'NEWEST',
+          activityTrackerQuery: '',
+          activityDrawer: null,
+          refreshingScopes: {},
           loginEmailDrawerOpen: false,
           showDropoffPhotos: true,
           dropoffPhotoModalItemId: null,
@@ -8441,6 +8478,8 @@
         STATE.reminderDispatches = [];
         STATE.adminLogs = [];
         STATE.userSessions = [];
+        STATE.activityDrawer = null;
+        STATE.refreshingScopes = {};
         STATE.phonePromptOpen = false;
         STATE.phonePromptError = '';
         STATE.phonePromptSaving = false;
@@ -9618,6 +9657,9 @@
         STATE.route = nextRoute;
         STATE.mobileNavOpen = false;
         STATE.adminSidebarOpen = false;
+        if (nextRoute === '/owner/trash' && typeof loadArchivedReports === 'function') {
+          loadArchivedReports(true);
+        }
         if (isPolicy) {
           try {
             if (!options.fromPopState && window.history && window.history.pushState) {
@@ -9927,6 +9969,8 @@
         STATE.reminderDispatches = [];
         STATE.adminLogs = [];
         STATE.userSessions = [];
+        STATE.activityDrawer = null;
+        STATE.refreshingScopes = {};
         STATE.phonePromptOpen = false;
         STATE.phonePromptError = '';
         STATE.phonePromptSaving = false;
@@ -10037,6 +10081,7 @@
         briefcase: '<rect width="20" height="14" x="2" y="7" rx="2" ry="2"/><path d="M16 21V5a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v16"/>',
         eye: '<path d="M2 12s3-7 10-7 10 7 10 7-3 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/>',
         eyeOff: '<path d="M9.88 9.88a3 3 0 1 0 4.24 4.24"/><path d="M10.73 5.08A10.43 10.43 0 0 1 12 5c7 0 10 7 10 7a13.16 13.16 0 0 1-1.67 2.68"/><path d="M6.61 6.61A13.526 13.526 0 0 0 2 12s3 7 10 7a9.74 9.74 0 0 0 5.39-1.61"/><line x1="2" y1="2" x2="22" y2="22"/>',
+        trash: '<polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/>',
       };
       window.__BIET_ICONS__ = ICONS;
 
@@ -11897,40 +11942,36 @@
       // =========================================================================
       // SYSTEM OWNER — DEDICATED GOVERNANCE & SYSTEM MANAGEMENT CONSOLE
       // =========================================================================
+      function renderRefreshPillBtn(scope, label) {
+        const isBusy = Boolean(STATE.refreshingScopes && STATE.refreshingScopes[scope]);
+        return `<button type="button" class="btn btn-sm btn-outline biet-refresh-btn ${isBusy ? 'is-loading' : ''}" data-action="refresh-live-section" data-refresh-scope="${esc(scope)}" ${isBusy ? 'disabled' : ''} aria-label="${esc(label || 'Refresh live records')}">${ic('refresh', 14)}<span>${isBusy ? 'Refreshing...' : (label || 'Refresh')}</span></button>`;
+      }
+
       function renderOwnerShell(user, contentHtml) {
         const unread = getUserNotifications(user).filter((n) => !n.read).length;
+        const awaitCnt = STATE.foundItems.filter((i) => !isHiddenOrArchived(i) && i.custodyStatus === 'AWAITING_DEPOSIT').length;
+        const claimsCnt = STATE.claims.filter((c) => ['CLAIM_SUBMITTED', 'UNDER_REVIEW', 'INFO_REQUESTED'].includes(c.claimStatus)).length;
         const openFlags = STATE.reportFlags.filter((f) => f.status === 'PENDING').length;
         const isWideNow = typeof window !== 'undefined' ? window.innerWidth > 768 : true;
         const effectiveDesktop = STATE.adminViewMode === 'desktop' || (STATE.adminViewMode === 'auto' && isWideNow);
         const modeClass = STATE.adminViewMode === 'desktop' ? 'mode-desktop' : (STATE.adminViewMode === 'mobile' ? 'mode-mobile' : '');
         const modeLive = window.BIET_DATA_LAYER && window.BIET_DATA_LAYER.isLive();
 
-        const navGroups = [
-          {
-            title: 'Governance',
-            items: [
-              { path: '/owner/overview', label: 'Daily Operations', icon: 'grid' },
-              { path: '/owner/governance', label: 'Capacity & Governance', icon: 'shield' },
-              { path: '/owner/users', label: 'Users & Role Authority', icon: 'users' },
-              { path: '/owner/oversight', label: 'Admin Oversight', icon: 'shieldCheck' },
-            ],
-          },
-          {
-            title: 'Platform & Reliability',
-            items: [
-              { path: '/owner/health', label: 'System Health & Backups', icon: 'server' },
-              { path: '/owner/notifications', label: 'Notification Config', icon: 'bell' },
-              { path: '/owner/settings', label: 'Platform & Security', icon: 'settings' },
-            ],
-          },
-          {
-            title: 'Compliance & Insights',
-            items: [
-              { path: '/owner/audit', label: 'Audit Logs', icon: 'fileText' },
-              { path: '/owner/feedback', label: 'Feedback & Flags', icon: 'feedback', badge: openFlags },
-              { path: '/owner/profile', label: 'Owner Profile', icon: 'user' },
-            ],
-          },
+        const navItems = [
+          { path: '/owner/overview', label: 'Daily Operations', icon: 'grid', match: ['/admin/dashboard'] },
+          { path: '/owner/dropoffs', label: 'Drop-Offs & Custody', icon: 'inbox', badge: awaitCnt, match: ['/owner/inventory', '/owner/inventory/new', '/admin/found-reports', '/admin/inventory', '/admin/inventory/new'] },
+          { path: '/owner/claims', label: 'Claims & Handovers', icon: 'clipboardCheck', badge: claimsCnt, match: ['/owner/handovers', '/admin/claims', '/admin/returns'] },
+          { path: '/owner/activity', label: 'Activity Tracker', icon: 'activity' },
+          { path: '/owner/audit', label: 'Audit Logs', icon: 'fileText', match: ['/admin/audit', '/admin/reports'] },
+          { path: '/owner/feedback', label: 'Feedback & Flags', icon: 'feedback', badge: openFlags, match: ['/admin/feedback'] },
+          { path: '/owner/trash', label: 'Trash', icon: 'trash' },
+          { path: '/owner/users', label: 'Users & Role Authority', icon: 'users', match: ['/admin/users'] },
+          { path: '/owner/oversight', label: 'Admin Oversight', icon: 'shieldCheck', match: ['/admin/oversight'] },
+          { path: '/owner/governance', label: 'Capacity & Governance', icon: 'shield' },
+          { path: '/owner/health', label: 'System Health & Backups', icon: 'server', match: ['/admin/health'] },
+          { path: '/owner/notifications', label: 'Notification Config', icon: 'bell', match: ['/admin/notif-config'] },
+          { path: '/owner/settings', label: 'Platform & Security', icon: 'settings', match: ['/admin/settings'] },
+          { path: '/owner/profile', label: 'Owner Profile', icon: 'user', match: ['/admin/profile'] },
         ];
 
         const sidebarHtml = `
@@ -11940,30 +11981,28 @@
               <div class="row-nowrap" style="gap:10px;min-width:0;">
                 <span class="biet-logo-halo" aria-label="BIET Davangere"><img src="/assets/biet-logo.png" alt="BIET Davangere" /></span>
                 <div style="min-width:0;">
-                  <div style="font-weight:700;color:#fff;font-size:0.9rem;white-space:nowrap;">BIET Governance</div>
+                  <div style="font-weight:700;color:#fff;font-size:0.9rem;white-space:nowrap;">BIET Lost &amp; Found</div>
                   <span class="owner-role-tag">${ic('shield', 11)} System Owner</span>
                 </div>
               </div>
-              <button type="button" class="btn btn-sm admin-close-btn" style="background:rgba(255,255,255,0.08);color:#CBD5E1;border-color:rgba(255,255,255,0.14);" data-action="close-admin-sidebar" aria-label="Close governance sidebar">${ic('x', 15)}</button>
+              <button type="button" class="btn btn-sm admin-close-btn" style="background:rgba(255,255,255,0.08);color:#CBD5E1;border-color:rgba(255,255,255,0.14);" data-action="close-admin-sidebar" aria-label="Close navigation sidebar">${ic('x', 15)}</button>
             </div>
 
-            <nav style="flex:1;overflow-y:auto;padding:8px 10px 14px;" aria-label="System Owner Navigation">
-              ${navGroups.map((g) => `
-                <div class="admin-nav-group">${esc(g.title)}</div>
-                <div class="stack-xs">
-                  ${g.items.map((n) => `
-                    <button type="button" class="admin-nav-btn ${STATE.route === n.path ? 'active' : ''}" data-nav="${esc(n.path)}">
+            <nav style="flex:1;overflow-y:auto;padding:10px 10px 14px;" aria-label="System Owner Navigation">
+              <div class="stack-xs">
+                ${navItems.map((n) => {
+                  const isActive = STATE.route === n.path || (Array.isArray(n.match) && n.match.includes(STATE.route));
+                  return `
+                    <button type="button" class="admin-nav-btn ${isActive ? 'active' : ''}" data-nav="${esc(n.path)}">
                       <span class="admin-nav-btn-left">
                         ${ic(n.icon, 15)}
                         <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${esc(n.label)}</span>
                       </span>
                       ${n.badge ? `<span class="unread-pill">${n.badge > 9 ? '9+' : n.badge}</span>` : ''}
                     </button>
-                  `).join('')}
-                </div>
-              `).join('')}
-
-
+                  `;
+                }).join('')}
+              </div>
             </nav>
 
             <div style="border-top:1px solid rgba(255,255,255,0.08);padding:14px;">
@@ -11999,7 +12038,7 @@
                     ${ic(effectiveDesktop ? 'smartphone' : 'monitor', 15)}
                     <span class="hide-xs">${effectiveDesktop ? 'Mobile' : 'Desktop'}</span>
                   </button>
-                  ${renderCrystalTopbarIcon('bell', 'data-nav="/admin/notifications" aria-label="Notifications' + (unread > 0 ? ' (' + unread + ' unread)' : '') + '" title="Notifications"', icSvg('bell', 16), 38, unread > 0)}
+                  ${renderCrystalTopbarIcon('bell', 'data-nav="/owner/inbox" aria-label="Notifications' + (unread > 0 ? ' (' + unread + ' unread)' : '') + '" title="Notifications"', icSvg('bell', 16), 38, unread > 0)}
                 </div>
               </header>
               <main id="main-content" tabindex="-1" class="admin-content">${contentHtml}</main>
@@ -12013,7 +12052,7 @@
         const storedCount = STATE.foundItems.filter((i) => !isHiddenOrArchived(i) && ['RECEIVED_BY_ADMIN', 'STORED'].includes(i.custodyStatus)).length;
         return `
           <div class="biet-qa-grid no-print" role="region" aria-label="Quick Actions">
-            <button type="button" class="card biet-qa-card" data-nav="/admin/found-reports">
+            <button type="button" class="card biet-qa-card" data-nav="/owner/dropoffs">
               <div class="biet-qa-top">
                 <span class="biet-qa-icon">${ic('inbox', 18)}</span>
                 ${awaitCount > 0 ? `<span class="biet-qa-badge-yellow">${awaitCount > 99 ? '99+' : awaitCount}</span>` : `<span class="biet-qa-count muted">0</span>`}
@@ -12021,7 +12060,7 @@
               <div class="biet-qa-title">Pending Drop-Offs</div>
               <div class="biet-qa-sub">Confirm items brought to desk</div>
             </button>
-            <button type="button" class="card biet-qa-card" data-nav="/admin/inventory">
+            <button type="button" class="card biet-qa-card" data-nav="/owner/inventory">
               <div class="biet-qa-top">
                 <span class="biet-qa-icon">${ic('box', 18)}</span>
                 <span class="biet-qa-count">${storedCount}</span>
@@ -12029,7 +12068,7 @@
               <div class="biet-qa-title">Items in Storage</div>
               <div class="biet-qa-sub">Browse active desk custody</div>
             </button>
-            <button type="button" class="card biet-qa-card biet-qa-card-accent" data-nav="/admin/inventory/new">
+            <button type="button" class="card biet-qa-card biet-qa-card-accent" data-nav="/owner/inventory/new">
               <div class="biet-qa-top">
                 <span class="biet-qa-icon biet-qa-icon-accent">${ic('plus', 18)}</span>
                 <span class="biet-qa-arrow">${ic('arrowRight', 15)}</span>
@@ -12042,44 +12081,31 @@
       }
 
       function renderOwnerOverviewPage() {
-        const activeFound = STATE.foundItems.filter((i) => !isHiddenOrArchived(i));
-        const pendingDropoffs = activeFound.filter((i) => i.custodyStatus === 'AWAITING_DEPOSIT');
-        const pendingClaims = STATE.claims.filter((c) => ['CLAIM_SUBMITTED', 'UNDER_REVIEW', 'INFO_REQUESTED'].includes(c.claimStatus));
-        const readyHandovers = STATE.claims.filter((c) => ['VERIFICATION_PENDING', 'VERIFIED_READY'].includes(c.claimStatus));
-        const pendingFlags = STATE.reportFlags.filter((f) => f.status === 'PENDING').length;
-        const feedbackCount = (STATE.feedbacks || []).length;
-        const openFlagsTotal = pendingFlags + feedbackCount;
+        const activeFoundAll = STATE.foundItems.filter((i) => !isHiddenOrArchived(i));
+        const countCust = (st) => activeFoundAll.filter((i) => i.custodyStatus === st).length;
+        const awaitDropoffs = countCust('AWAITING_DEPOSIT');
+        const pendingClaims = STATE.claims.filter((c) => ['CLAIM_SUBMITTED', 'UNDER_REVIEW', 'INFO_REQUESTED'].includes(c.claimStatus)).length;
+        const readyCount = STATE.claims.filter((c) => ['VERIFICATION_PENDING', 'VERIFIED_READY'].includes(c.claimStatus)).length;
+        const openLost = STATE.lostReports.filter((r) => !isHiddenOrArchived(r) && ['OPEN', 'FLAGGED', 'MATCHED_LINKED'].includes(r.reportStatus)).length;
 
-        const actionQueue = [
-          ...pendingDropoffs.slice(0, 4).map((it) => ({
-            kind: 'Drop-Off',
-            badgeClass: 'b-amber',
-            title: it.itemName || 'Found Item',
-            ref: it.foundReportRef || it.id || '',
-            ts: it.foundAt || it.createdAt || '',
-            cta: 'Review Queue',
-            nav: '/admin/found-reports',
-          })),
-          ...pendingClaims.slice(0, 4).map((c) => {
-            const it = STATE.foundItems.find((i) => i.id === c.itemId);
-            return {
-              kind: 'Claim',
-              badgeClass: 'b-blue',
-              title: it ? it.itemName : 'Ownership Claim',
-              ref: c.claimRef || c.id || '',
-              ts: c.submittedAt || c.createdAt || c.updatedAt || '',
-              cta: 'Open Desk',
-              nav: '/admin/claims',
-            };
-          }),
-        ].slice(0, 6);
+        const priorityTasks = [
+          { label: 'Ownership Claims', sub: 'Claims awaiting verification review', val: pendingClaims, qClass: 'q-copper', icon: 'clipboardCheck', nav: '/owner/claims', cta: 'Review Claims' },
+          { label: 'Ready to Return', sub: 'Approved items ready for pickup', val: readyCount, qClass: 'q-emerald', icon: 'handover', nav: '/owner/handovers', cta: 'Complete Handover' },
+        ];
+
+        const summaryStats = [
+          { label: 'Items in Storage', sub: 'Active desk custody', val: countCust('RECEIVED_BY_ADMIN') + countCust('STORED'), nav: '/owner/inventory', bar: '#2563EB', icon: 'box' },
+          { label: 'Items Returned', sub: 'Verified handovers', val: countCust('RETURNED'), nav: '/owner/handovers', bar: '#059669', icon: 'checkCircle' },
+          { label: 'Overdue Items', sub: 'Unclaimed escalation', val: countCust('UNCLAIMED_ESCALATED'), nav: '/owner/inventory', bar: '#D97706', icon: 'alertTriangle' },
+          { label: 'Open Lost Reports', sub: 'Active student searches', val: openLost, nav: '/owner/inventory', bar: '#9A5B32', icon: 'search' },
+        ];
 
         const custodyActivity = [
           ...(STATE.receipts || []).slice(0, 4).map((r) => ({
             title: 'Handover Completed',
             detail: [r.receiptNumber, r.itemName, r.verifiedByAdminName].filter(Boolean).join(' · '),
             ts: r.handedOverAt || r.issuedAt || r.ts || '',
-            nav: '/admin/returns',
+            nav: '/owner/handovers',
           })),
           ...STATE.adminLogs
             .filter((l) => /HANDOVER|RETURN|DEPOSIT|CLAIM|ITEM|CUSTODY|FOUND|RECEIPT/i.test(String(l.actionType || '')))
@@ -12094,84 +12120,92 @@
 
         return `
           <div class="stack-lg">
-            <div class="page-header">
-              <div>
-                <h1 class="page-title">Daily Operations</h1>
-                <p class="page-sub">Today's drop-offs, pending ownership claims, ready handovers, and recent custody activity.</p>
-              </div>
-              <div class="row" style="gap:8px;flex-wrap:wrap;">
-                <button type="button" class="btn btn-outline" data-nav="/owner/governance">${ic('shield', 15)} Capacity &amp; Governance</button>
-                <button type="button" class="btn btn-primary" data-nav="/admin/dashboard">${ic('layers', 15)} Open Admin Desk</button>
-              </div>
-            </div>
-
-            <div class="kpi-grid">
-              <button type="button" class="card kpi-card kpi-card-btn" data-nav="/admin/found-reports">
-                <div class="xsmall muted">Pending Drop-Offs</div>
-                <div class="kpi-val">${pendingDropoffs.length}</div>
-                <div class="xsmall muted">Awaiting physical deposit</div>
-              </button>
-              <button type="button" class="card kpi-card kpi-card-btn" data-nav="/admin/claims">
-                <div class="xsmall muted">Claims Awaiting Review</div>
-                <div class="kpi-val">${pendingClaims.length}</div>
-                <div class="xsmall muted">Submitted, review &amp; info</div>
-              </button>
-              <button type="button" class="card kpi-card kpi-card-btn" data-nav="/admin/returns">
-                <div class="xsmall muted">Ready for Handover</div>
-                <div class="kpi-val">${readyHandovers.length}</div>
-                <div class="xsmall muted">Approved for ID pickup</div>
-              </button>
-              <button type="button" class="card kpi-card kpi-card-btn" data-nav="/owner/feedback">
-                <div class="xsmall muted">Open Flags &amp; Feedback</div>
-                <div class="kpi-val">${openFlagsTotal}</div>
-                <div class="xsmall muted">${pendingFlags} flags · ${feedbackCount} feedback</div>
-              </button>
-            </div>
-
-            <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));gap:16px;">
-              <section class="card stack-sm" style="min-width:0;">
-                <div class="row-between" style="gap:8px;flex-wrap:wrap;">
-                  <h2 style="font-size:1rem;font-weight:800;">Action Needed Today</h2>
-                  <button type="button" class="btn btn-sm btn-outline" data-nav="/admin/found-reports">Review Queue</button>
+            <section class="biet-dash-hero">
+              <div class="biet-dash-hero-top">
+                <div>
+                  <div class="biet-dash-kicker">
+                    <span class="eyebrow-dot" style="background:#F5B800;"></span>
+                    BIET GOVERNANCE · DAILY OPERATIONS
+                  </div>
+                  <h1>What Needs Attention Today</h1>
+                  <p>Verify physical drop-offs, match private ownership clues, register walk-in items, and issue signed handover receipts.</p>
                 </div>
-                <div class="stack-xs">
-                  ${actionQueue.length === 0 ? `
-                    <div class="card-subtle small muted" style="padding:18px 14px;text-align:center;">All caught up — no pending drop-offs or ownership claims waiting right now.</div>
-                  ` : actionQueue.map((item) => `
-                    <div class="card-subtle row-between" style="padding:10px 12px;gap:10px;flex-wrap:wrap;">
-                      <div style="min-width:0;flex:1;">
-                        <div class="row" style="gap:6px;align-items:center;flex-wrap:wrap;">
-                          <span class="badge ${item.badgeClass} no-dot">${esc(item.kind)}</span>
-                          <strong class="small" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${esc(item.title)}</strong>
-                        </div>
-                        <div class="xsmall muted" style="margin-top:2px;">${esc(item.ref)}${item.ts ? ' · ' + fmtDate(item.ts) : ''}</div>
+                <div class="biet-dash-vault-pill">
+                  <span class="biet-dash-vault-dot"></span>
+                  <span>ACTIVE VAULT · ${activeFoundAll.length} RECORDS</span>
+                </div>
+              </div>
+              <div class="biet-dash-actions no-print">
+                <button type="button" class="biet-dash-cta-gold" data-nav="/owner/inventory/new">${ic('plus', 15)} Register Walk-In Item</button>
+                <button type="button" class="biet-dash-cta-ghost" data-nav="/owner/dropoffs">${ic('inbox', 15)} Confirm Drop-Offs (${awaitDropoffs})</button>
+                <button type="button" class="biet-dash-cta-ghost" data-nav="/owner/claims">${ic('clipboardCheck', 15)} Review Claims (${pendingClaims})</button>
+              </div>
+            </section>
+
+            ${renderOverviewQuickActions()}
+
+            <section class="stack-sm">
+              <div class="row-between">
+                <div class="section-kicker">Priority Desk Queues</div>
+                <span class="xsmall muted">Click any queue to open</span>
+              </div>
+              <div class="biet-queue-grid biet-queue-grid-2">
+                ${priorityTasks.map((k) => `
+                  <button type="button" class="biet-queue-card ${k.qClass}" data-nav="${esc(k.nav)}">
+                    <div class="row-between" style="align-items:flex-start;gap:12px;">
+                      <div style="min-width:0;">
+                        <div class="card-title" style="font-size:0.96rem;color:var(--text-primary);">${esc(k.label)}</div>
+                        <div class="xsmall muted" style="margin-top:3px;">${esc(k.sub)}</div>
                       </div>
-                      <button type="button" class="btn btn-sm btn-outline" data-nav="${esc(item.nav)}" style="flex-shrink:0;">${esc(item.cta)}</button>
+                      <span class="biet-queue-icon">${ic(k.icon, 19)}</span>
                     </div>
-                  `).join('')}
-                </div>
-              </section>
+                    <div class="row-between" style="align-items:flex-end;gap:10px;">
+                      <div class="biet-queue-num" data-ticker="${k.val}">${k.val}</div>
+                      <span class="biet-queue-cta">${esc(k.cta)} ${ic('arrowRight', 13)}</span>
+                    </div>
+                  </button>
+                `).join('')}
+              </div>
+            </section>
 
-              <section class="card stack-sm" style="min-width:0;">
-                <div class="row-between" style="gap:8px;flex-wrap:wrap;">
-                  <h2 style="font-size:1rem;font-weight:800;">Recent Handovers &amp; Custody Activity</h2>
-                  <button type="button" class="btn btn-sm btn-outline" data-nav="/admin/returns">Open Desk</button>
-                </div>
-                <div class="stack-xs">
-                  ${custodyActivity.length === 0 ? `
-                    <div class="card-subtle small muted" style="padding:18px 14px;text-align:center;">No completed handovers or custody updates recorded yet.</div>
-                  ` : custodyActivity.map((ev) => `
-                    <button type="button" class="card-subtle" data-nav="${esc(ev.nav)}" style="padding:10px 12px;text-align:left;width:100%;cursor:pointer;border:1px solid var(--border);">
-                      <div class="row-between" style="gap:8px;">
-                        <strong class="xsmall">${esc(ev.title)}</strong>
-                        ${ev.ts ? `<span class="xsmall muted">${fmtDate(ev.ts)}</span>` : ''}
-                      </div>
-                      <div class="xsmall muted" style="margin-top:2px;">${esc(ev.detail || 'Custody record updated')}</div>
-                    </button>
-                  `).join('')}
-                </div>
-              </section>
-            </div>
+            <section class="stack-sm">
+              <div class="section-kicker">Campus Summary</div>
+              <div class="biet-summary-grid">
+                ${summaryStats.map((st) => `
+                  <button type="button" class="biet-summary-tile" style="--s-bar:${st.bar};" data-nav="${esc(st.nav)}">
+                    <div class="row-between" style="align-items:center;">
+                      <span class="biet-summary-bar"></span>
+                      <span style="color:var(--text-muted);display:inline-flex;">${ic(st.icon, 15)}</span>
+                    </div>
+                    <div class="biet-summary-val" data-ticker="${st.val}">${st.val}</div>
+                    <div>
+                      <div class="small" style="font-weight:700;color:var(--text-primary);">${esc(st.label)}</div>
+                      <div class="xsmall muted">${esc(st.sub)}</div>
+                    </div>
+                  </button>
+                `).join('')}
+              </div>
+            </section>
+
+            <section class="card stack-sm" style="min-width:0;">
+              <div class="row-between" style="gap:8px;flex-wrap:wrap;">
+                <h2 style="font-size:1rem;font-weight:800;">Recent Handovers &amp; Custody Activity</h2>
+                ${renderRefreshPillBtn('overview-activity', 'Refresh')}
+              </div>
+              <div class="stack-xs">
+                ${custodyActivity.length === 0 ? `
+                  <div class="card-subtle small muted" style="padding:18px 14px;text-align:center;">No completed handovers or custody updates recorded yet.</div>
+                ` : custodyActivity.map((ev) => `
+                  <button type="button" class="card-subtle" data-nav="${esc(ev.nav)}" style="padding:10px 12px;text-align:left;width:100%;cursor:pointer;border:1px solid var(--border);">
+                    <div class="row-between" style="gap:8px;">
+                      <strong class="xsmall">${esc(ev.title)}</strong>
+                      ${ev.ts ? `<span class="xsmall muted">${fmtDate(ev.ts)}</span>` : ''}
+                    </div>
+                    <div class="xsmall muted" style="margin-top:2px;">${esc(ev.detail || 'Custody record updated')}</div>
+                  </button>
+                `).join('')}
+              </div>
+            </section>
           </div>
         `;
       }
@@ -12194,7 +12228,7 @@
               </div>
               <div class="row" style="gap:8px;flex-wrap:wrap;">
                 <button type="button" class="btn btn-outline" data-nav="/owner/health">${ic('server', 15)} Run Health Check</button>
-                <button type="button" class="btn btn-primary" data-nav="/admin/users">${ic('users', 15)} Manage Roles</button>
+                <button type="button" class="btn btn-primary" data-nav="/owner/users">${ic('users', 15)} Manage Roles</button>
               </div>
             </div>
 
@@ -12257,7 +12291,7 @@
                 <h1 class="page-title">Administrative Oversight</h1>
                 <p class="page-sub">Audit-derived operational activity across authorized Admin Desk and System Owner accounts.</p>
               </div>
-              <button type="button" class="btn btn-outline" data-nav="/admin/dashboard">${ic('layers', 15)} Open Admin Desk</button>
+
             </div>
 
             <section class="card">
@@ -12418,6 +12452,545 @@
         `;
       }
 
+      function renderOwnerDropoffsHubPage(tab) {
+        const awaitCnt = STATE.foundItems.filter((i) => !isHiddenOrArchived(i) && i.custodyStatus === 'AWAITING_DEPOSIT').length;
+        const storedCnt = STATE.foundItems.filter((i) => !isHiddenOrArchived(i) && ['RECEIVED_BY_ADMIN', 'STORED'].includes(i.custodyStatus)).length;
+        const inner = tab === 'inventory'
+          ? renderAdminInventoryPage()
+          : (tab === 'new' ? renderAdminManualRegistrationPage() : renderAdminFoundReportsPage());
+        return `
+          <div class="stack-md">
+            <div class="biet-hub-tabs no-print" role="tablist" aria-label="Drop-Offs and Custody views">
+              <button type="button" role="tab" class="biet-hub-tab ${tab === 'dropoffs' ? 'active' : ''}" data-nav="/owner/dropoffs" aria-selected="${tab === 'dropoffs'}">${ic('inbox', 14)} Pending Drop-Offs <span class="biet-hub-count">${awaitCnt}</span></button>
+              <button type="button" role="tab" class="biet-hub-tab ${tab === 'inventory' ? 'active' : ''}" data-nav="/owner/inventory" aria-selected="${tab === 'inventory'}">${ic('box', 14)} Items in Storage <span class="biet-hub-count">${storedCnt}</span></button>
+              <button type="button" role="tab" class="biet-hub-tab ${tab === 'new' ? 'active' : ''}" data-nav="/owner/inventory/new" aria-selected="${tab === 'new'}">${ic('plus', 14)} Add Found Item</button>
+            </div>
+            ${inner}
+          </div>
+        `;
+      }
+
+      function renderOwnerClaimsHubPage(tab) {
+        const claimsCnt = STATE.claims.filter((c) => ['CLAIM_SUBMITTED', 'UNDER_REVIEW', 'INFO_REQUESTED'].includes(c.claimStatus)).length;
+        const readyCnt = STATE.claims.filter((c) => ['VERIFICATION_PENDING', 'VERIFIED_READY'].includes(c.claimStatus)).length;
+        const inner = tab === 'handovers' ? renderAdminReturnsPage() : renderAdminClaimsPage();
+        return `
+          <div class="stack-md">
+            <div class="biet-hub-tabs no-print" role="tablist" aria-label="Claims and Handovers views">
+              <button type="button" role="tab" class="biet-hub-tab ${tab === 'claims' ? 'active' : ''}" data-nav="/owner/claims" aria-selected="${tab === 'claims'}">${ic('clipboardCheck', 14)} Ownership Claims <span class="biet-hub-count">${claimsCnt}</span></button>
+              <button type="button" role="tab" class="biet-hub-tab ${tab === 'handovers' ? 'active' : ''}" data-nav="/owner/handovers" aria-selected="${tab === 'handovers'}">${ic('handover', 14)} Handovers &amp; Receipts <span class="biet-hub-count">${readyCnt}</span></button>
+            </div>
+            ${inner}
+          </div>
+        `;
+      }
+
+      function renderOwnerTrashPage() {
+        const total = (STATE.archivedFoundItems || []).length + (STATE.archivedLostReports || []).length;
+        return `
+          <div class="stack-lg">
+            <div class="page-header">
+              <div>
+                <h1 class="page-title">Trash</h1>
+                <p class="page-sub">Soft-deleted found and lost reports. Restore any valid report back to active listings.</p>
+              </div>
+              <div class="row" style="gap:8px;align-items:center;flex-wrap:wrap;">
+                <span class="badge b-slate no-dot">${total} archived</span>
+                ${renderRefreshPillBtn('trash', 'Refresh')}
+              </div>
+            </div>
+            <div class="stack-sm">${renderTrashListHtml()}</div>
+          </div>
+        `;
+      }
+
+      function fmtTrackerDuration(sec) {
+        const s = Math.max(0, Math.round(Number(sec) || 0));
+        const h = Math.floor(s / 3600);
+        const m = Math.floor((s % 3600) / 60);
+        const rem = s % 60;
+        if (h > 0) return h + 'h ' + m + 'm ' + rem + 's';
+        return m + 'm ' + String(rem).padStart(2, '0') + 's';
+      }
+
+      const BIET_IST_TZ = 'Asia/Kolkata';
+
+      function parseUtcMs(raw) {
+        if (!raw) return 0;
+        if (typeof raw === 'number') return isNaN(raw) ? 0 : raw;
+        let str = String(raw).trim();
+        if (!str) return 0;
+        if (/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}/.test(str)) {
+          str = str.replace(' ', 'T');
+        }
+        if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(str) && !/(Z|[+-]\d{2}:?\d{2})$/i.test(str)) {
+          str += 'Z';
+        }
+        const t = new Date(str).getTime();
+        return isNaN(t) ? 0 : t;
+      }
+
+      function getNormalizedSessionTimes(s, nowMs) {
+        const refNow = nowMs || Date.now();
+        const startedMs = parseUtcMs(s && s.startedAt);
+        const loginFieldMs = parseUtcMs(s && s.loginAt);
+        // Defend against historical DEFAULT now() backfill: always pick the earliest valid start timestamp
+        let loginMs = 0;
+        if (startedMs && loginFieldMs) loginMs = Math.min(startedMs, loginFieldMs);
+        else loginMs = startedMs || loginFieldMs || 0;
+
+        const lastRawMs = parseUtcMs(s && s.lastSeenAt);
+        const lastSeenMs = lastRawMs ? Math.max(loginMs, lastRawMs) : loginMs;
+
+        const exitRawMs = parseUtcMs(s && (s.exitAt || s.endedAt));
+        const hasExplicitExit = exitRawMs > 0;
+        const isActive = !hasExplicitExit
+          && String((s && s.endReason) || 'ACTIVE') === 'ACTIVE'
+          && lastSeenMs > 0
+          && (refNow - lastSeenMs) <= (3 * 60 * 1000);
+
+        const rawEndMs = hasExplicitExit ? exitRawMs : lastSeenMs;
+        // Clamp displayed exit time so it is NEVER earlier than login time
+        const exitMs = loginMs > 0 ? Math.max(loginMs, rawEndMs || loginMs) : rawEndMs;
+
+        const storedDur = Math.max(0, Math.round(Number(s && s.durationSeconds) || 0));
+        const computedDur = loginMs > 0
+          ? Math.max(0, Math.round(((isActive ? Math.max(refNow, lastSeenMs) : exitMs) - loginMs) / 1000))
+          : 0;
+        const durationSec = storedDur > 0 ? storedDur : computedDur;
+
+        return { loginMs, lastSeenMs, exitMs, isActive, durationSec };
+      }
+
+      function getIstDayKey(rawOrMs) {
+        const ms = typeof rawOrMs === 'number' ? rawOrMs : parseUtcMs(rawOrMs);
+        if (!ms) return 'unknown';
+        try {
+          return new Intl.DateTimeFormat('en-CA', { timeZone: BIET_IST_TZ, year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(ms));
+        } catch (_) {
+          const d = new Date(ms + (5.5 * 3600 * 1000));
+          return d.toISOString().slice(0, 10);
+        }
+      }
+
+      function fmtIstDateLabel(dayKey) {
+        if (!dayKey || dayKey === 'unknown') return 'Unknown Date';
+        const todayKey = getIstDayKey(Date.now());
+        const yestKey = getIstDayKey(Date.now() - 86400000);
+        const dt = new Date(dayKey + 'T12:00:00Z');
+        const nice = isNaN(dt.getTime())
+          ? dayKey
+          : dt.toLocaleDateString('en-IN', { timeZone: BIET_IST_TZ, day: '2-digit', month: 'short', year: 'numeric' });
+        if (dayKey === todayKey) return 'Today · ' + nice;
+        if (dayKey === yestKey) return 'Yesterday · ' + nice;
+        return nice;
+      }
+
+      function fmtTrackerTs(rawOrMs) {
+        const ms = typeof rawOrMs === 'number' ? rawOrMs : parseUtcMs(rawOrMs);
+        if (!ms) return '—';
+        return new Date(ms).toLocaleString('en-IN', {
+          timeZone: BIET_IST_TZ,
+          day: '2-digit',
+          month: 'short',
+          year: 'numeric',
+          hour: '2-digit',
+          minute: '2-digit',
+          hour12: true
+        });
+      }
+
+      function fmtTrackerTimeOnly(rawOrMs) {
+        const ms = typeof rawOrMs === 'number' ? rawOrMs : parseUtcMs(rawOrMs);
+        if (!ms) return '—';
+        return new Date(ms).toLocaleTimeString('en-IN', {
+          timeZone: BIET_IST_TZ,
+          hour: '2-digit',
+          minute: '2-digit',
+          hour12: true
+        });
+      }
+
+      function isExcludedFromActivityTracker(s) {
+        if (!s) return true;
+        const role = String(s.userRole || s.roleCode || s.user_role || s.role_code || '').trim().toUpperCase();
+        const email = String(s.userEmail || s.email || s.user_email || '').trim().toLowerCase();
+        return role === 'SYSTEM_OWNER' || email === 'nikhil.shanmukhii@gmail.com';
+      }
+
+      function getTrackerUserKey(s) {
+        const email = String((s && (s.userEmail || s.email)) || '').trim().toLowerCase();
+        if (email) return email;
+        return String((s && s.userId) || (s && s.userName) || 'unknown');
+      }
+
+      function renderOwnerActivityTrackerPage() {
+        const all = (Array.isArray(STATE.userSessions) ? STATE.userSessions : []).filter((s) => !isExcludedFromActivityTracker(s));
+        const range = STATE.activityTrackerRange || 'ALL';
+        const sortDir = STATE.activityTrackerSort || 'NEWEST';
+        const q = String(STATE.activityTrackerQuery || '').trim().toLowerCase();
+        const now = Date.now();
+        const todayKey = getIstDayKey(now);
+        const sevenDaysAgoKey = getIstDayKey(now - (6 * 86400000));
+
+        const normalizedAll = all.map((s) => {
+          const t = getNormalizedSessionTimes(s, now);
+          const dayKey = getIstDayKey(t.loginMs);
+          return Object.assign({}, s, t, { dayKey, userKey: getTrackerUserKey(s) });
+        });
+
+        const rangeFiltered = normalizedAll.filter((s) => {
+          if (range === 'TODAY') return s.dayKey === todayKey;
+          if (range === '7D') return s.dayKey !== 'unknown' && s.dayKey >= sevenDaysAgoKey;
+          return true;
+        });
+
+        const searched = rangeFiltered.filter((s) => {
+          if (!q) return true;
+          const hay = [s.userName, s.fullName, s.userEmail, s.email, s.userRole, s.roleCode].join(' ').toLowerCase();
+          return hay.includes(q);
+        });
+
+        const uniqueVisitors = new Set(rangeFiltered.map((s) => s.userKey).filter(Boolean)).size;
+        const totalVisits = rangeFiltered.length;
+        const activeNow = rangeFiltered.filter((s) => s.isActive).length;
+        const avgDurationSec = totalVisits > 0
+          ? Math.round(rangeFiltered.reduce((acc, s) => acc + s.durationSec, 0) / totalVisits)
+          : 0;
+
+        // Group by IST calendar date -> aggregate 1 row per user per day
+        const dayMap = new Map();
+        searched.forEach((s) => {
+          if (!dayMap.has(s.dayKey)) dayMap.set(s.dayKey, []);
+          dayMap.get(s.dayKey).push(s);
+        });
+
+        const dayKeys = [...dayMap.keys()].sort((a, b) => sortDir === 'OLDEST' ? a.localeCompare(b) : b.localeCompare(a));
+
+        const dayGroups = dayKeys.map((dayKey) => {
+          const daySessions = dayMap.get(dayKey);
+          const userMap = new Map();
+          daySessions.forEach((s) => {
+            if (!userMap.has(s.userKey)) userMap.set(s.userKey, []);
+            userMap.get(s.userKey).push(s);
+          });
+
+          const userRows = [...userMap.values()].map((sessions) => {
+            const sample = sessions[0];
+            const visits = sessions.length;
+            const totalTimeSec = sessions.reduce((acc, x) => acc + x.durationSec, 0);
+            const hasActive = sessions.some((x) => x.isActive);
+            const firstLoginMs = Math.min(...sessions.map((x) => x.loginMs || 0));
+            const lastActivityMs = Math.max(...sessions.map((x) => x.isActive ? x.lastSeenMs : x.exitMs));
+            return {
+              dayKey,
+              userKey: sample.userKey,
+              userId: sample.userId || '',
+              userName: sample.userName || sample.fullName || 'Campus Member',
+              userEmail: sample.userEmail || sample.email || '',
+              userRole: sample.userRole || sample.roleCode || 'STUDENT',
+              visits,
+              totalTimeSec,
+              hasActive,
+              firstLoginMs,
+              lastActivityMs
+            };
+          });
+
+          // Sequence users within each day cleanly (#1, #2, #3...)
+          userRows.sort((a, b) => a.firstLoginMs - b.firstLoginMs);
+          userRows.forEach((r, idx) => { r.seqNum = idx + 1; });
+          const displayRows = sortDir === 'OLDEST' ? userRows : [...userRows].sort((a, b) => b.lastActivityMs - a.lastActivityMs);
+
+          return {
+            dayKey,
+            label: fmtIstDateLabel(dayKey),
+            visitorsCount: userRows.length,
+            visitsCount: daySessions.length,
+            totalDayTimeSec: daySessions.reduce((acc, x) => acc + x.durationSec, 0),
+            rows: displayRows
+          };
+        });
+
+        const trackerStats = [
+          { label: 'Total Visitors', sub: 'Unique users', val: uniqueVisitors, bar: '#2563EB', icon: 'users' },
+          { label: 'Total Visits', sub: 'Recorded sessions', val: totalVisits, bar: '#7C3AED', icon: 'activity' },
+          { label: 'Active Now', sub: 'Last seen within 3m', val: activeNow, bar: '#059669', icon: 'checkCircle', accentColor: activeNow > 0 ? '#059669' : '' },
+          { label: 'Avg. Session Duration', sub: 'Across filtered visits', val: fmtTrackerDuration(avgDurationSec), bar: '#D97706', icon: 'clock', isText: true },
+        ];
+
+        return `
+          <div class="stack-lg">
+            <div class="page-header">
+              <div>
+                <h1 class="page-title">Activity Tracker</h1>
+                <p class="page-sub">Daily user summary grouped by IST date · Click any row to view sequential visits and actions.</p>
+              </div>
+              ${renderRefreshPillBtn('activity-tracker', 'Refresh')}
+            </div>
+
+            <div class="biet-summary-grid">
+              ${trackerStats.map((st) => `
+                <div class="biet-summary-tile" style="--s-bar:${st.bar};cursor:default;">
+                  <div class="row-between" style="align-items:center;">
+                    <span class="biet-summary-bar"></span>
+                    <span style="color:var(--text-muted);display:inline-flex;">${ic(st.icon, 15)}</span>
+                  </div>
+                  <div class="biet-summary-val" style="${st.isText ? 'font-size:1.35rem;' : ''}${st.accentColor ? 'color:' + st.accentColor + ';' : ''}">${esc(st.val)}</div>
+                  <div>
+                    <div class="small" style="font-weight:700;color:var(--text-primary);">${esc(st.label)}</div>
+                    <div class="xsmall muted">${esc(st.sub)}</div>
+                  </div>
+                </div>
+              `).join('')}
+            </div>
+
+            <section class="card stack-md">
+              <div class="row-between" style="flex-wrap:wrap;gap:10px;">
+                <div class="row" style="gap:6px;flex-wrap:wrap;align-items:center;">
+                  <button type="button" class="btn btn-sm ${range === 'TODAY' ? 'btn-navy' : 'btn-outline'}" data-at-range="TODAY">Today</button>
+                  <button type="button" class="btn btn-sm ${range === '7D' ? 'btn-navy' : 'btn-outline'}" data-at-range="7D">7 Days</button>
+                  <button type="button" class="btn btn-sm ${range === 'ALL' ? 'btn-navy' : 'btn-outline'}" data-at-range="ALL">All Time</button>
+                </div>
+                <div class="row" style="gap:6px;flex-wrap:wrap;align-items:center;">
+                  <button type="button" class="btn btn-sm ${sortDir === 'NEWEST' ? 'btn-navy' : 'btn-outline'}" data-at-sort="NEWEST">Newest</button>
+                  <button type="button" class="btn btn-sm ${sortDir === 'OLDEST' ? 'btn-navy' : 'btn-outline'}" data-at-sort="OLDEST">Oldest</button>
+                </div>
+              </div>
+              <div class="row" style="gap:8px;flex-wrap:wrap;">
+                <input id="activity-tracker-search" class="input" type="search" style="max-width:360px;" value="${esc(STATE.activityTrackerQuery || '')}" placeholder="Search by name, email, or role..." aria-label="Search activity tracker" />
+              </div>
+
+              ${dayGroups.length === 0 ? `
+                <div class="empty-state"><p class="small">No sessions recorded for this filter yet.</p></div>
+              ` : dayGroups.map((grp) => `
+                <div class="at-day-group stack-xs">
+                  <div class="at-day-head">
+                    <strong class="small">${esc(grp.label)}</strong>
+                    <span class="xsmall muted">${grp.visitorsCount} ${grp.visitorsCount === 1 ? 'visitor' : 'visitors'} · ${grp.visitsCount} ${grp.visitsCount === 1 ? 'visit' : 'visits'} · ${fmtTrackerDuration(grp.totalDayTimeSec)} total time</span>
+                  </div>
+
+                  <div class="mobile-only-cards">
+                    ${grp.rows.map((r) => {
+                      const roleLbl = ROLE_NAMES[r.userRole] || r.userRole || 'Student';
+                      return `
+                        <button type="button" class="card-subtle stack-xs at-row-card" data-open-at-user="${esc(r.userKey)}" data-at-day="${esc(r.dayKey)}" data-at-user-id="${esc(r.userId)}" data-at-user-name="${esc(r.userName)}" data-at-user-email="${esc(r.userEmail)}" data-at-user-role="${esc(r.userRole)}">
+                          <div class="row-between" style="gap:8px;width:100%;">
+                            <div class="row" style="gap:6px;align-items:center;min-width:0;">
+                              <span class="code-chip">#${r.seqNum}</span>
+                              <strong class="small" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${esc(r.userName)}</strong>
+                            </div>
+                            ${r.hasActive
+                              ? '<span class="badge b-emerald no-dot" style="display:inline-flex;align-items:center;gap:5px;flex-shrink:0;"><span style="width:7px;height:7px;border-radius:50%;background:#10B981;display:inline-block;"></span>Active Now</span>'
+                              : `<span class="badge b-blue no-dot" style="flex-shrink:0;">${r.visits} ${r.visits === 1 ? 'visit' : 'visits'}</span>`}
+                          </div>
+                          <div class="xsmall muted break-words" style="text-align:left;">${esc(r.userEmail || '—')} · <strong>${esc(roleLbl)}</strong></div>
+                          <div class="row-between" style="gap:8px;width:100%;flex-wrap:wrap;">
+                            <span class="xsmall muted">${r.hasActive ? (r.visits + (r.visits === 1 ? ' visit' : ' visits')) : ('Last: ' + fmtTrackerTimeOnly(r.lastActivityMs))}</span>
+                            <span class="xsmall mono" style="font-weight:700;color:var(--text-primary);">${fmtTrackerDuration(r.totalTimeSec)} <span class="at-view-hint">→</span></span>
+                          </div>
+                        </button>
+                      `;
+                    }).join('')}
+                  </div>
+
+                  <div class="table-wrap desktop-only-table">
+                    <table class="table at-daily-table">
+                      <thead>
+                        <tr>
+                          <th style="width:68px;">Seq #</th>
+                          <th>User</th>
+                          <th style="width:110px;">Visits</th>
+                          <th style="width:190px;">Last Activity / Status</th>
+                          <th style="width:190px;text-align:right;">Total Time Spent</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        ${grp.rows.map((r) => {
+                          const roleLbl = ROLE_NAMES[r.userRole] || r.userRole || 'Student';
+                          const roleCls = r.userRole === 'SYSTEM_OWNER' ? 'b-amber' : (r.userRole === 'ADMIN' ? 'b-blue' : 'b-slate');
+                          return `
+                            <tr class="at-daily-row" tabindex="0" role="button" aria-label="View visits for ${esc(r.userName)} on ${esc(grp.label)}" data-open-at-user="${esc(r.userKey)}" data-at-day="${esc(r.dayKey)}" data-at-user-id="${esc(r.userId)}" data-at-user-name="${esc(r.userName)}" data-at-user-email="${esc(r.userEmail)}" data-at-user-role="${esc(r.userRole)}">
+                              <td class="mono small" style="white-space:nowrap;"><strong>#${r.seqNum}</strong></td>
+                              <td>
+                                <div class="row" style="gap:6px;align-items:center;flex-wrap:wrap;">
+                                  <strong class="small">${esc(r.userName)}</strong>
+                                  <span class="badge ${roleCls} no-dot">${esc(roleLbl)}</span>
+                                </div>
+                                <div class="xsmall muted">${esc(r.userEmail || '—')}</div>
+                              </td>
+                              <td style="white-space:nowrap;">
+                                <span class="badge b-blue no-dot">${r.visits} ${r.visits === 1 ? 'visit' : 'visits'}</span>
+                              </td>
+                              <td class="xsmall" style="white-space:nowrap;">
+                                ${r.hasActive
+                                  ? '<span class="badge b-emerald no-dot" style="display:inline-flex;align-items:center;gap:6px;"><span style="width:7px;height:7px;border-radius:50%;background:#10B981;display:inline-block;box-shadow:0 0 0 2px rgba(16,185,129,0.22);"></span>Active Now</span>'
+                                  : fmtTrackerTs(r.lastActivityMs)}
+                              </td>
+                              <td class="xsmall mono" style="white-space:nowrap;text-align:right;">
+                                <strong>${fmtTrackerDuration(r.totalTimeSec)}</strong>
+                                <span class="at-view-cue">View visits →</span>
+                              </td>
+                            </tr>
+                          `;
+                        }).join('')}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              `).join('')}
+            </section>
+          </div>
+        `;
+      }
+
+      function renderActivityUserDrawerHtml() {
+        const dr = STATE.activityDrawer;
+        if (!dr) return '';
+        const now = Date.now();
+        const scope = dr.scope || 'DAY'; // 'DAY' | 'ALL'
+        const tab = dr.tab || 'VISITS'; // 'VISITS' | 'ACTIONS'
+
+        const allSessions = (Array.isArray(STATE.userSessions) ? STATE.userSessions : [])
+          .filter((s) => !isExcludedFromActivityTracker(s))
+          .map((s) => {
+            const t = getNormalizedSessionTimes(s, now);
+            return Object.assign({}, s, t, { dayKey: getIstDayKey(t.loginMs), userKey: getTrackerUserKey(s) });
+          })
+          .filter((s) => s.userKey === dr.userKey || (dr.userId && s.userId === dr.userId));
+
+        const scopedSessions = scope === 'DAY' ? allSessions.filter((s) => s.dayKey === dr.dayKey) : allSessions;
+        const chronologicalVisits = [...scopedSessions].sort((a, b) => a.loginMs - b.loginMs).map((s, idx) => Object.assign({}, s, { seqNum: idx + 1 }));
+        const totalVisits = chronologicalVisits.length;
+        const totalTimeSec = chronologicalVisits.reduce((acc, s) => acc + s.durationSec, 0);
+        const roleLbl = ROLE_NAMES[dr.userRole] || dr.userRole || 'Student';
+        const roleCls = dr.userRole === 'SYSTEM_OWNER' ? 'b-amber' : (dr.userRole === 'ADMIN' ? 'b-blue' : 'b-slate');
+
+        // Match user actions across admin_logs, found_items, lost_reports, claims
+        const profileUser = STATE.users.find((u) =>
+          (dr.userEmail && String(u.email || '').toLowerCase() === dr.userEmail.toLowerCase()) ||
+          (dr.userId && (u.id === dr.userId || u.authUserId === dr.userId))
+        );
+        const matchIds = new Set([dr.userId, profileUser && profileUser.id, profileUser && profileUser.authUserId].filter(Boolean));
+        const matchName = String((profileUser && profileUser.fullName) || dr.userName || '').trim().toLowerCase();
+
+        const actions = [];
+        (STATE.adminLogs || []).forEach((l) => {
+          const hit = (l.actorId && matchIds.has(l.actorId)) || (matchName && String(l.actorName || '').trim().toLowerCase() === matchName);
+          if (!hit) return;
+          const ms = parseUtcMs(l.ts);
+          actions.push({ kind: 'Audit', badge: 'b-slate', title: formatActionCode(l.actionType), detail: [l.targetRef, humanizeLogText(l.summary)].filter(Boolean).join(' · '), ms, dayKey: getIstDayKey(ms) });
+        });
+        (STATE.foundItems || []).forEach((it) => {
+          if (!(it.finderId && matchIds.has(it.finderId))) return;
+          const ms = parseUtcMs(it.createdAt || it.foundAt);
+          actions.push({ kind: 'Found', badge: 'b-amber', title: 'Reported Found Item', detail: [it.foundReportRef || it.physicalItemId, it.itemName].filter(Boolean).join(' · '), ms, dayKey: getIstDayKey(ms) });
+        });
+        (STATE.lostReports || []).forEach((lr) => {
+          if (!(lr.reporterId && matchIds.has(lr.reporterId))) return;
+          const ms = parseUtcMs(lr.createdAt || lr.lostAt);
+          actions.push({ kind: 'Lost', badge: 'b-blue', title: 'Submitted Lost Report', detail: [lr.reportRef, lr.itemName].filter(Boolean).join(' · '), ms, dayKey: getIstDayKey(ms) });
+        });
+        (STATE.claims || []).forEach((cl) => {
+          if (!(cl.claimantId && matchIds.has(cl.claimantId))) return;
+          const ms = parseUtcMs(cl.createdAt || cl.submittedAt);
+          actions.push({ kind: 'Claim', badge: 'b-emerald', title: 'Submitted Ownership Claim', detail: [cl.claimRef, (CLAIM_BADGE[cl.claimStatus] || [cl.claimStatus])[0]].filter(Boolean).join(' · '), ms, dayKey: getIstDayKey(ms) });
+        });
+
+        const scopedActions = (scope === 'DAY' ? actions.filter((a) => a.dayKey === dr.dayKey) : actions)
+          .sort((a, b) => b.ms - a.ms);
+
+        return `
+          <div class="modal-backdrop at-drawer-backdrop" role="presentation" data-action="close-activity-drawer-backdrop">
+            <div class="modal-card at-drawer-panel" role="dialog" aria-modal="true" tabindex="-1" aria-label="Individual Activity Drawer">
+              <div class="modal-header" style="align-items:flex-start;gap:12px;">
+                <div style="min-width:0;flex:1;">
+                  <div class="row" style="gap:8px;align-items:center;flex-wrap:wrap;">
+                    <h2 class="section-title" style="margin:0;">${esc(dr.userName)}</h2>
+                    <span class="badge ${roleCls} no-dot">${esc(roleLbl)}</span>
+                  </div>
+                  <div class="xsmall muted break-words" style="margin-top:2px;">${esc(dr.userEmail || '—')}</div>
+                  <div class="row" style="gap:8px;flex-wrap:wrap;margin-top:10px;align-items:center;">
+                    <span class="badge b-slate no-dot">${scope === 'DAY' ? esc(fmtIstDateLabel(dr.dayKey)) : 'All Days'}</span>
+                    <span class="badge b-blue no-dot">${totalVisits} ${totalVisits === 1 ? 'visit' : 'visits'}</span>
+                    <span class="badge b-emerald no-dot mono">${fmtTrackerDuration(totalTimeSec)}</span>
+                  </div>
+                </div>
+                <div class="row" style="gap:6px;flex-shrink:0;align-items:center;">
+                  ${renderRefreshPillBtn('activity-drawer', 'Refresh')}
+                  <button type="button" class="modal-close" data-action="close-modal" aria-label="Close drawer">${ic('x', 16)}</button>
+                </div>
+              </div>
+
+              <div class="row-between" style="flex-wrap:wrap;gap:8px;padding:12px 0;border-bottom:1px solid var(--border);">
+                <div class="row" style="gap:6px;flex-wrap:wrap;">
+                  <button type="button" class="btn btn-sm ${tab === 'VISITS' ? 'btn-navy' : 'btn-outline'}" data-at-drawer-tab="VISITS">Visit History (${totalVisits})</button>
+                  <button type="button" class="btn btn-sm ${tab === 'ACTIONS' ? 'btn-navy' : 'btn-outline'}" data-at-drawer-tab="ACTIONS">Actions Timeline (${scopedActions.length})</button>
+                </div>
+                <div class="row" style="gap:6px;flex-wrap:wrap;">
+                  <button type="button" class="btn btn-sm ${scope === 'DAY' ? 'btn-navy' : 'btn-outline'}" data-at-drawer-scope="DAY">This Day</button>
+                  <button type="button" class="btn btn-sm ${scope === 'ALL' ? 'btn-navy' : 'btn-outline'}" data-at-drawer-scope="ALL">All Days</button>
+                </div>
+              </div>
+
+              <div style="overflow-y:auto;flex:1;padding-top:12px;">
+                ${tab === 'VISITS' ? (
+                  chronologicalVisits.length === 0
+                    ? '<div class="empty-state"><p class="small">No visits recorded in this scope.</p></div>'
+                    : `
+                      <div class="table-wrap">
+                        <table class="table">
+                          <thead>
+                            <tr>
+                              <th style="width:64px;">Seq #</th>
+                              <th>Login Time (IST)</th>
+                              <th>Exit Time (IST)</th>
+                              <th style="text-align:right;">Duration</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            ${chronologicalVisits.map((v) => `
+                              <tr>
+                                <td class="mono small" style="white-space:nowrap;"><strong>#${v.seqNum}</strong></td>
+                                <td class="xsmall" style="white-space:nowrap;">${fmtTrackerTs(v.loginMs)}</td>
+                                <td class="xsmall" style="white-space:nowrap;">
+                                  ${v.isActive
+                                    ? '<span class="badge b-emerald no-dot" style="display:inline-flex;align-items:center;gap:5px;"><span style="width:7px;height:7px;border-radius:50%;background:#10B981;display:inline-block;"></span>Active Now</span>'
+                                    : fmtTrackerTs(v.exitMs)}
+                                </td>
+                                <td class="xsmall mono" style="white-space:nowrap;text-align:right;"><strong>${fmtTrackerDuration(v.durationSec)}</strong></td>
+                              </tr>
+                            `).join('')}
+                          </tbody>
+                        </table>
+                      </div>
+                    `
+                ) : (
+                  scopedActions.length === 0
+                    ? '<div class="empty-state"><p class="small">No app actions recorded for this user in this scope.</p></div>'
+                    : `
+                      <div class="stack-xs">
+                        ${scopedActions.map((a) => `
+                          <div class="card-subtle" style="padding:10px 12px;">
+                            <div class="row-between" style="gap:8px;flex-wrap:wrap;">
+                              <div class="row" style="gap:6px;align-items:center;">
+                                <span class="badge ${a.badge} no-dot">${esc(a.kind)}</span>
+                                <strong class="small">${esc(a.title)}</strong>
+                              </div>
+                              <span class="xsmall muted">${fmtTrackerTs(a.ms)}</span>
+                            </div>
+                            ${a.detail ? `<div class="xsmall muted break-words" style="margin-top:4px;">${esc(a.detail)}</div>` : ''}
+                          </div>
+                        `).join('')}
+                      </div>
+                    `
+                )}
+              </div>
+            </div>
+          </div>
+        `;
+      }
+
       function renderOwnerAuditPage() {
         const filter = STATE.adminLogFilter || '';
         const filtered = STATE.adminLogs.filter((l) => !filter || l.actionType === filter);
@@ -12433,7 +13006,10 @@
                 <h1 class="page-title">Append-Only Audit Logs</h1>
                 <p class="page-sub">Immutable record of custody verification, claim approvals, handovers, and role governance.</p>
               </div>
-              <button type="button" class="btn btn-outline" data-action="export-audit-csv">${ic('download', 15)} Export CSV</button>
+              <div class="row" style="gap:8px;flex-wrap:wrap;align-items:center;">
+                ${renderRefreshPillBtn('audit', 'Refresh')}
+                <button type="button" class="btn btn-outline" data-action="export-audit-csv">${ic('download', 15)} Export CSV</button>
+              </div>
             </div>
 
             <section class="card stack-sm">
@@ -12564,15 +13140,7 @@
               { path: '/admin/settings', label: 'Settings', icon: 'settings' },
             ],
           },
-          ...(isOwnerUser(user) ? [{
-            title: 'System Governance',
-            items: [
-              { path: '/owner/oversight', label: 'Admin Oversight', icon: 'shieldCheck' },
-              { path: '/owner/notifications', label: 'Notification Config', icon: 'bell' },
-              { path: '/owner/health', label: 'System Health & Backups', icon: 'server' },
-              { path: '/owner/audit', label: 'Audit Logs', icon: 'database' },
-            ],
-          }] : []),
+
         ];
 
         const sidebarHtml = `
@@ -13622,7 +14190,7 @@
       }
 
       function renderLoginActivityCard() {
-        const all = Array.isArray(STATE.userSessions) ? STATE.userSessions : [];
+        const all = (Array.isArray(STATE.userSessions) ? STATE.userSessions : []).filter((s) => !isExcludedFromActivityTracker(s));
         const filter = STATE.loginActivityFilter || 'ALL';
         const q = String(STATE.loginActivityQuery || '').trim().toLowerCase();
         const todayStr = new Date().toDateString();
@@ -14731,6 +15299,10 @@
           `;
         }
 
+        if (!html && STATE.activityDrawer) {
+          html = renderActivityUserDrawerHtml();
+        }
+
         const modalRoot = document.getElementById('modal-root');
         const wasOpen = modalRoot.children.length > 0;
         modalRoot.innerHTML = html;
@@ -14778,18 +15350,27 @@
           return;
         }
 
-        if (isOwnerUser(user) && STATE.route.startsWith('/owner/')) {
+        if (isOwnerUser(user)) {
           let pageHtml = '';
-          if (STATE.route === '/owner/overview') pageHtml = renderOwnerOverviewPage();
-          else if (STATE.route === '/owner/governance') pageHtml = renderOwnerGovernancePage();
-          else if (STATE.route === '/owner/users') pageHtml = renderAdminUsersPage(user);
-          else if (STATE.route === '/owner/oversight') pageHtml = renderOwnerOversightPage();
-          else if (STATE.route === '/owner/settings') pageHtml = renderAdminSettingsPage();
-          else if (STATE.route === '/owner/notifications') pageHtml = renderOwnerNotifConfigPage();
-          else if (STATE.route === '/owner/health') pageHtml = renderOwnerHealthPage(user);
-          else if (STATE.route === '/owner/audit') pageHtml = renderOwnerAuditPage();
-          else if (STATE.route === '/owner/feedback') pageHtml = renderFeedbackManagementPage();
-          else if (STATE.route === '/owner/profile') pageHtml = renderProfilePage(user);
+          const r = STATE.route;
+          if (r === '/owner/overview' || r === '/admin/dashboard') pageHtml = renderOwnerOverviewPage();
+          else if (r === '/owner/dropoffs' || r === '/admin/found-reports') pageHtml = renderOwnerDropoffsHubPage('dropoffs');
+          else if (r === '/owner/inventory' || r === '/admin/inventory') pageHtml = renderOwnerDropoffsHubPage('inventory');
+          else if (r === '/owner/inventory/new' || r === '/admin/inventory/new') pageHtml = renderOwnerDropoffsHubPage('new');
+          else if (r === '/owner/claims' || r === '/admin/claims') pageHtml = renderOwnerClaimsHubPage('claims');
+          else if (r === '/owner/handovers' || r === '/admin/returns') pageHtml = renderOwnerClaimsHubPage('handovers');
+          else if (r === '/owner/activity') pageHtml = renderOwnerActivityTrackerPage();
+          else if (r === '/owner/audit' || r === '/admin/audit' || r === '/admin/reports') pageHtml = renderOwnerAuditPage();
+          else if (r === '/owner/feedback' || r === '/admin/feedback') pageHtml = renderFeedbackManagementPage();
+          else if (r === '/owner/trash') pageHtml = renderOwnerTrashPage();
+          else if (r === '/owner/users' || r === '/admin/users') pageHtml = renderAdminUsersPage(user);
+          else if (r === '/owner/oversight' || r === '/admin/oversight') pageHtml = renderOwnerOversightPage();
+          else if (r === '/owner/governance') pageHtml = renderOwnerGovernancePage();
+          else if (r === '/owner/health' || r === '/admin/health') pageHtml = renderOwnerHealthPage(user);
+          else if (r === '/owner/notifications' || r === '/admin/notif-config') pageHtml = renderOwnerNotifConfigPage();
+          else if (r === '/owner/inbox' || r === '/admin/notifications') pageHtml = renderNotificationsPage(user);
+          else if (r === '/owner/settings' || r === '/admin/settings') pageHtml = renderAdminSettingsPage();
+          else if (r === '/owner/profile' || r === '/admin/profile') pageHtml = renderProfilePage(user);
           else pageHtml = renderOwnerOverviewPage();
 
           root.innerHTML = renderOwnerShell(user, pageHtml);
@@ -14898,6 +15479,50 @@
         if (laFilterBtn) {
           STATE.loginActivityFilter = laFilterBtn.getAttribute('data-la-filter') || 'ALL';
           render();
+          return;
+        }
+        const atRangeBtn = e.target.closest('[data-at-range]');
+        if (atRangeBtn) {
+          STATE.activityTrackerRange = atRangeBtn.getAttribute('data-at-range') || 'ALL';
+          render();
+          return;
+        }
+        const atSortBtn = e.target.closest('[data-at-sort]');
+        if (atSortBtn) {
+          STATE.activityTrackerSort = atSortBtn.getAttribute('data-at-sort') || 'NEWEST';
+          render();
+          return;
+        }
+        const openAtUser = e.target.closest('[data-open-at-user]');
+        if (openAtUser) {
+          STATE.activityDrawer = {
+            userKey: openAtUser.getAttribute('data-open-at-user') || '',
+            dayKey: openAtUser.getAttribute('data-at-day') || '',
+            userId: openAtUser.getAttribute('data-at-user-id') || '',
+            userName: openAtUser.getAttribute('data-at-user-name') || 'Campus Member',
+            userEmail: openAtUser.getAttribute('data-at-user-email') || '',
+            userRole: openAtUser.getAttribute('data-at-user-role') || 'STUDENT',
+            tab: 'VISITS',
+            scope: 'DAY'
+          };
+          renderModals();
+          return;
+        }
+        const drTabBtn = e.target.closest('[data-at-drawer-tab]');
+        if (drTabBtn && STATE.activityDrawer) {
+          STATE.activityDrawer.tab = drTabBtn.getAttribute('data-at-drawer-tab') || 'VISITS';
+          renderModals();
+          return;
+        }
+        const drScopeBtn = e.target.closest('[data-at-drawer-scope]');
+        if (drScopeBtn && STATE.activityDrawer) {
+          STATE.activityDrawer.scope = drScopeBtn.getAttribute('data-at-drawer-scope') || 'DAY';
+          renderModals();
+          return;
+        }
+        if (e.target && e.target.getAttribute && e.target.getAttribute('data-action') === 'close-activity-drawer-backdrop') {
+          STATE.activityDrawer = null;
+          renderModals();
           return;
         }
         const clearFoundPhoto = e.target.closest('[data-action="clear-found-photo"]');
@@ -15154,9 +15779,10 @@
         }
         if (e.key === 'Escape') {
           let changed = false;
-          if (STATE.activeReceiptNumber || STATE.inventoryDrawerItemId || STATE.depositModalItemId || STATE.moveStorageItemId || STATE.addClueItemId || STATE.handoverModalClaimId || STATE.activeClaimChatId || STATE.editingLostId || STATE.editingFoundId || STATE.flagModal || STATE.confirmModal || STATE.createUserModalOpen || STATE.feedbackModalOpen || STATE.cameraModalOpen || STATE.privacyModalOpen || STATE.dropoffPhotoModalItemId) {
+          if (STATE.activeReceiptNumber || STATE.inventoryDrawerItemId || STATE.depositModalItemId || STATE.moveStorageItemId || STATE.addClueItemId || STATE.handoverModalClaimId || STATE.activeClaimChatId || STATE.editingLostId || STATE.editingFoundId || STATE.flagModal || STATE.confirmModal || STATE.createUserModalOpen || STATE.feedbackModalOpen || STATE.cameraModalOpen || STATE.privacyModalOpen || STATE.dropoffPhotoModalItemId || STATE.activityDrawer) {
             STATE.activeReceiptNumber = null;
             STATE.dropoffPhotoModalItemId = null;
+            STATE.activityDrawer = null;
             STATE.inventoryDrawerItemId = null;
             STATE.depositModalItemId = null;
             STATE.moveStorageItemId = null;
@@ -15937,6 +16563,115 @@
           }
           render();
         }
+        else if (act === 'refresh-live-section') {
+          const scope = target.getAttribute('data-refresh-scope') || 'overview-activity';
+          if (!STATE.refreshingScopes) STATE.refreshingScopes = {};
+          if (STATE.refreshingScopes[scope]) return;
+          if (!window.BIET_DATA_LAYER || !window.BIET_DATA_LAYER.isLive()) {
+            toast('Local demo mode — live Supabase refresh requires connection.');
+            return;
+          }
+          STATE.refreshingScopes[scope] = true;
+          render();
+          (async function () {
+            try {
+              if (scope === 'trash' && typeof loadArchivedReports === 'function') {
+                await loadArchivedReports(false);
+                toast('Trash list refreshed.');
+              } else {
+                const res = await window.BIET_DATA_LAYER.fetchLiveRefreshScope(scope);
+                if (res && res.data) {
+                  if (Array.isArray(res.data.user_sessions)) {
+                    STATE.userSessions = res.data.user_sessions.map((x) => ({
+                      id: x.id,
+                      userId: x.user_id,
+                      userName: x.user_name || x.full_name || 'Campus Member',
+                      fullName: x.full_name || x.user_name || 'Campus Member',
+                      userEmail: x.user_email || x.email || '',
+                      email: x.email || x.user_email || '',
+                      phone: x.phone || '',
+                      institutionalId: x.institutional_id || '',
+                      userRole: x.user_role || x.role_code || 'STUDENT',
+                      roleCode: x.role_code || x.user_role || 'STUDENT',
+                      deviceType: x.device_type || 'Desktop',
+                      loginAt: x.login_at || x.started_at,
+                      startedAt: x.started_at || x.login_at,
+                      lastSeenAt: x.last_seen_at,
+                      exitAt: x.exit_at || x.ended_at || null,
+                      endedAt: x.ended_at || x.exit_at || null,
+                      durationSeconds: Number(x.duration_seconds) || 0,
+                      endReason: x.end_reason || 'ACTIVE'
+                    })).filter((s) => !isExcludedFromActivityTracker(s));
+                  }
+                  if (Array.isArray(res.data.admin_logs)) {
+                    STATE.adminLogs = res.data.admin_logs.map((x) => ({
+                      id: x.id,
+                      ts: x.ts,
+                      actorName: x.actor_name,
+                      actorId: x.actor_id,
+                      actionType: x.action_type,
+                      targetRef: x.target_ref || '',
+                      detail: x.detail || '',
+                      summary: x.detail || ''
+                    }));
+                  }
+                  if (Array.isArray(res.data.handover_receipts)) {
+                    STATE.receipts = res.data.handover_receipts.map((x) => {
+                      const fItem = STATE.foundItems.find((fi) => fi.id === x.found_item_id);
+                      const adm = STATE.users.find((uu) => uu.id === x.verified_by_admin_id);
+                      return {
+                        receiptNumber: x.receipt_number,
+                        claimId: x.claim_id,
+                        foundItemId: x.found_item_id,
+                        itemName: fItem ? fItem.itemName : '',
+                        claimantId: x.claimant_id,
+                        verifiedByAdminId: x.verified_by_admin_id,
+                        verifiedByAdminName: adm ? adm.fullName : '',
+                        idCardChecked: Boolean(x.id_card_checked),
+                        handoverNotes: x.handover_notes || '',
+                        handedOverAt: x.handed_over_at
+                      };
+                    });
+                  }
+                  if (Array.isArray(res.data.found_items)) {
+                    STATE.foundItems = res.data.found_items.map((x) => ({
+                      id: x.id, foundReportRef: x.found_report_ref, physicalItemId: x.physical_item_id || '',
+                      itemName: x.item_name, categoryId: x.category_id, locationId: x.found_location_id,
+                      finderId: x.finder_id, publicDescription: x.public_description || '',
+                      photoUrl: x.photo_url || '', photoDataUrl: x.photo_url || '',
+                      custodyStatus: x.custody_status, reportStatus: x.report_status,
+                      isPublicListed: x.report_status !== 'ARCHIVED' && x.custody_status !== 'CANCELLED_NOT_DEPOSITED',
+                      foundAt: x.found_at, createdAt: x.created_at
+                    }));
+                  }
+                  if (Array.isArray(res.data.lost_reports)) {
+                    STATE.lostReports = res.data.lost_reports.map((x) => ({
+                      id: x.id, reportRef: x.report_ref, itemName: x.item_name, categoryId: x.category_id,
+                      locationId: x.last_seen_location_id, reporterId: x.reporter_id,
+                      description: x.description || '', reportStatus: x.report_status,
+                      lostAt: x.lost_at, createdAt: x.created_at
+                    }));
+                  }
+                  if (Array.isArray(res.data.claims)) {
+                    STATE.claims = res.data.claims.map((x) => ({
+                      id: x.id, claimRef: x.claim_ref, itemId: x.found_item_id, claimantId: x.claimant_id,
+                      ownershipProof: x.ownership_proof || '', evidenceObjectPath: x.evidence_object_path || '',
+                      claimStatus: x.claim_status, messages: Array.isArray(x.messages) ? x.messages : [],
+                      createdAt: x.created_at, submittedAt: x.created_at
+                    }));
+                  }
+                }
+                toast(res && res.ok ? 'Latest live records loaded.' : ('Refresh warning: ' + ((res && res.errors && res.errors[0]) || 'Could not reach Supabase.')));
+              }
+            } catch (_refErr) {
+              toast('Could not refresh live records right now.');
+            } finally {
+              STATE.refreshingScopes[scope] = false;
+              render();
+              if (STATE.activityDrawer) renderModals();
+            }
+          })();
+        }
         else if (act === 'sync-supabase-db') {
           if (!window.BIET_DATA_LAYER || !window.BIET_DATA_LAYER.isLive()) {
             toast('Connect Supabase first before syncing tables.');
@@ -16032,6 +16767,7 @@
           STATE.feedbackModalOpen = false;
           STATE.privacyModalOpen = false;
           STATE.dropoffPhotoModalItemId = null;
+          STATE.activityDrawer = null;
           renderModals();
         }
         else if (act === 'print-receipt') {
@@ -17560,6 +18296,8 @@
         STATE.claims = [];
         STATE.adminLogs = [];
         STATE.userSessions = [];
+        STATE.activityDrawer = null;
+        STATE.refreshingScopes = {};
         STATE.phonePromptOpen = false;
         STATE.phonePromptError = '';
         STATE.phonePromptSaving = false;
@@ -17804,18 +18542,23 @@
                 STATE.userSessions = d.user_sessions.map((x) => ({
                   id: x.id,
                   userId: x.user_id,
-                  fullName: x.full_name || 'Campus Member',
-                  email: x.email || '',
+                  userName: x.user_name || x.full_name || 'Campus Member',
+                  fullName: x.full_name || x.user_name || 'Campus Member',
+                  userEmail: x.user_email || x.email || '',
+                  email: x.email || x.user_email || '',
                   phone: x.phone || '',
                   institutionalId: x.institutional_id || '',
-                  roleCode: x.role_code || '',
+                  userRole: x.user_role || x.role_code || 'STUDENT',
+                  roleCode: x.role_code || x.user_role || 'STUDENT',
                   deviceType: x.device_type || 'Desktop',
-                  startedAt: x.started_at,
+                  loginAt: x.login_at || x.started_at,
+                  startedAt: x.started_at || x.login_at,
                   lastSeenAt: x.last_seen_at,
-                  endedAt: x.ended_at || null,
+                  exitAt: x.exit_at || x.ended_at || null,
+                  endedAt: x.ended_at || x.exit_at || null,
                   durationSeconds: Number(x.duration_seconds) || 0,
                   endReason: x.end_reason || 'ACTIVE'
-                }));
+                })).filter((s) => !isExcludedFromActivityTracker(s));
               }
               if (Array.isArray(d.backup_snapshots)) {
                 STATE.backups = d.backup_snapshots.map((x) => ({
@@ -17904,19 +18647,41 @@
 
       async function startAppSessionTracking() {
         if (!window.BIET_DATA_LAYER || !window.BIET_DATA_LAYER.isLive()) return;
+        const activeUser = typeof currentUser === 'function' ? currentUser() : null;
+        if (activeUser && (String(activeUser.roleCode || '').toUpperCase() === 'SYSTEM_OWNER' || String(activeUser.email || '').trim().toLowerCase() === 'nikhil.shanmukhii@gmail.com')) {
+          try {
+            sessionStorage.removeItem('biet_active_session_id');
+            sessionStorage.removeItem('biet_active_session_start_ms');
+          } catch (_ssErr) {}
+          return;
+        }
         if (_bietSessionId && !_bietSessionEnded) return;
         const info = await window.BIET_DATA_LAYER.getSessionAuthInfo();
         if (!info || !info.userId) return;
+        if (String(info.email || '').trim().toLowerCase() === 'nikhil.shanmukhii@gmail.com') {
+          try {
+            sessionStorage.removeItem('biet_active_session_id');
+            sessionStorage.removeItem('biet_active_session_start_ms');
+          } catch (_ssErr) {}
+          return;
+        }
         _bietSessionId = generateSessionUuid();
         _bietSessionStartMs = Date.now();
         _bietSessionAuthInfo = info;
         _bietSessionEnded = false;
+        try {
+          sessionStorage.setItem('biet_active_session_id', _bietSessionId);
+          sessionStorage.setItem('biet_active_session_start_ms', String(_bietSessionStartMs));
+        } catch (_ssErr) {}
         await window.BIET_DATA_LAYER.startUserSession(_bietSessionId, info.userId, detectClientDeviceLabel());
         if (_bietSessionHeartbeatTimer) clearInterval(_bietSessionHeartbeatTimer);
         _bietSessionHeartbeatTimer = setInterval(async function () {
+          const cur = typeof currentUser === 'function' ? currentUser() : null;
+          if (cur && (String(cur.roleCode || '').toUpperCase() === 'SYSTEM_OWNER' || String(cur.email || '').trim().toLowerCase() === 'nikhil.shanmukhii@gmail.com')) return;
           if (!_bietSessionId || _bietSessionEnded || document.visibilityState === 'hidden') return;
           const durSec = Math.max(0, Math.round((Date.now() - _bietSessionStartMs) / 1000));
           const latest = await window.BIET_DATA_LAYER.getSessionAuthInfo();
+          if (latest && String(latest.email || '').trim().toLowerCase() === 'nikhil.shanmukhii@gmail.com') return;
           if (latest) _bietSessionAuthInfo = latest;
           window.BIET_DATA_LAYER.heartbeatUserSession(_bietSessionId, durSec);
         }, 60000);
@@ -17953,6 +18718,10 @@
         if (reason === 'SIGN_OUT') {
           _bietSessionId = null;
           _bietSessionAuthInfo = null;
+          try {
+            sessionStorage.removeItem('biet_active_session_id');
+            sessionStorage.removeItem('biet_active_session_start_ms');
+          } catch (_ssErr) {}
         }
         if (window.BIET_DATA_LAYER && typeof window.BIET_DATA_LAYER.endUserSessionKeepalive === 'function') {
           window.BIET_DATA_LAYER.endUserSessionKeepalive(sid, durSec, reason || 'EXIT_OR_HIDDEN', authInfo);
@@ -18009,6 +18778,26 @@
           render();
         }
       }
+
+      document.addEventListener('keydown', function (ev) {
+        if ((ev.key === 'Enter' || ev.key === ' ') && ev.target && ev.target.matches && ev.target.matches('.at-daily-row[data-open-at-user]')) {
+          ev.preventDefault();
+          ev.target.click();
+        }
+      });
+
+      document.addEventListener('input', function (ev) {
+        if (ev.target && ev.target.id === 'activity-tracker-search') {
+          STATE.activityTrackerQuery = String(ev.target.value || '');
+          const pos = ev.target.selectionStart;
+          render();
+          const inp = document.getElementById('activity-tracker-search');
+          if (inp) {
+            inp.focus();
+            try { if (typeof pos === 'number') inp.setSelectionRange(pos, pos); } catch (_) {}
+          }
+        }
+      });
 
       window.addEventListener('biet-la-search', function (ev) {
         const d = (ev && ev.detail) || {};
@@ -18129,12 +18918,16 @@
         { label: 'Profile & Security', hash: '#/profile', hint: 'Account', roles: ['STUDENT', 'NON_TEACHING_STAFF', 'TEACHING_STAFF', 'ADMIN', 'SYSTEM_OWNER'] },
         { label: 'Teaching Staff Dashboard', hash: '#/staff/dashboard', hint: 'Staff', roles: ['TEACHING_STAFF', 'ADMIN', 'SYSTEM_OWNER'] },
         { label: 'Teaching Staff Turn-In Queue', hash: '#/staff/queue', hint: 'Staff', roles: ['TEACHING_STAFF', 'ADMIN', 'SYSTEM_OWNER'] },
-        { label: 'Admin Dashboard', hash: '#/admin/dashboard', hint: 'Admin', roles: ['ADMIN', 'SYSTEM_OWNER'] },
-        { label: 'Admin Custody Inventory', hash: '#/admin/inventory', hint: 'Admin', roles: ['ADMIN', 'SYSTEM_OWNER'] },
-        { label: 'Admin Claims Review', hash: '#/admin/claims', hint: 'Admin', roles: ['ADMIN', 'SYSTEM_OWNER'] },
-        { label: 'Admin Returns & Receipts', hash: '#/admin/returns', hint: 'Admin', roles: ['ADMIN', 'SYSTEM_OWNER'] },
-        { label: 'Admin Reports & Analytics', hash: '#/admin/reports', hint: 'Admin', roles: ['ADMIN', 'SYSTEM_OWNER'] },
-        { label: 'Owner Daily Operations', hash: '#/owner/overview', hint: 'Operations', roles: ['SYSTEM_OWNER'] },
+        { label: 'Admin Dashboard', hash: '#/admin/dashboard', hint: 'Admin', roles: ['ADMIN'] },
+        { label: 'Admin Custody Inventory', hash: '#/admin/inventory', hint: 'Admin', roles: ['ADMIN'] },
+        { label: 'Admin Claims Review', hash: '#/admin/claims', hint: 'Admin', roles: ['ADMIN'] },
+        { label: 'Admin Returns & Receipts', hash: '#/admin/returns', hint: 'Admin', roles: ['ADMIN'] },
+        { label: 'Admin Reports & Analytics', hash: '#/admin/reports', hint: 'Admin', roles: ['ADMIN'] },
+        { label: 'Daily Operations', hash: '#/owner/overview', hint: 'Owner', roles: ['SYSTEM_OWNER'] },
+        { label: 'Drop-Offs & Custody', hash: '#/owner/dropoffs', hint: 'Owner', roles: ['SYSTEM_OWNER'] },
+        { label: 'Claims & Handovers', hash: '#/owner/claims', hint: 'Owner', roles: ['SYSTEM_OWNER'] },
+        { label: 'Activity Tracker', hash: '#/owner/activity', hint: 'Owner', roles: ['SYSTEM_OWNER'] },
+        { label: 'Trash', hash: '#/owner/trash', hint: 'Owner', roles: ['SYSTEM_OWNER'] },
         { label: 'Capacity & Governance', hash: '#/owner/governance', hint: 'Governance', roles: ['SYSTEM_OWNER'] },
         { label: 'System Owner Users & Roles', hash: '#/owner/users', hint: 'Governance', roles: ['SYSTEM_OWNER'] },
         { label: 'System Owner Health & Supabase DB', hash: '#/owner/health', hint: 'Database', roles: ['SYSTEM_OWNER'] },
@@ -21080,6 +21873,185 @@ html[data-theme="dark"] .admin-shell{--g:rgba(30,38,58,.55);--e:rgba(255,255,255
   .admin-shell .biet-dash-cta-ghost:hover {
     background: #FFFFFF !important;
     border-color: rgba(102, 88, 211, 0.35) !important;
+  }
+  @keyframes bietSpin {
+    from { transform: rotate(0deg); }
+    to { transform: rotate(360deg); }
+  }
+  .biet-refresh-btn {
+    border-radius: 999px !important;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    white-space: nowrap;
+  }
+  .biet-refresh-btn.is-loading .ic,
+  .biet-refresh-btn.is-loading svg {
+    animation: bietSpin 0.8s linear infinite;
+  }
+  .biet-hub-tabs {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    align-items: center;
+    padding: 6px;
+    border-radius: 16px;
+    background: rgba(255, 255, 255, 0.72);
+    border: 1px solid rgba(11, 18, 32, 0.08);
+    backdrop-filter: blur(14px);
+  }
+  .biet-hub-tab {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    padding: 8px 14px;
+    border-radius: 11px;
+    border: 1px solid transparent;
+    background: transparent;
+    color: #334155;
+    font-size: 0.83rem;
+    font-weight: 700;
+    cursor: pointer;
+    white-space: nowrap;
+    transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+  }
+  .biet-hub-tab:hover {
+    background: rgba(11, 18, 32, 0.05);
+    color: #0B1220;
+  }
+  .biet-hub-tab.active {
+    background: #0B1930;
+    color: #FFFFFF;
+    box-shadow: 0 6px 16px -6px rgba(11, 25, 48, 0.45);
+  }
+  .biet-hub-count {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 20px;
+    height: 18px;
+    padding: 0 6px;
+    border-radius: 999px;
+    font-size: 0.7rem;
+    font-weight: 800;
+    background: rgba(11, 18, 32, 0.09);
+    color: #0B1220;
+  }
+  .biet-hub-tab.active .biet-hub-count {
+    background: rgba(255, 255, 255, 0.22);
+    color: #FFFFFF;
+  }
+  @media (max-width: 520px) {
+    .biet-hub-tabs {
+      width: 100%;
+      overflow-x: auto;
+      flex-wrap: nowrap;
+      scrollbar-width: none;
+    }
+    .biet-hub-tabs::-webkit-scrollbar { display: none; }
+    .biet-hub-tab { flex: 0 0 auto; font-size: 0.78rem; padding: 7px 11px; }
+  }
+  .admin-shell .biet-queue-grid-2 {
+    grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+  }
+  @media (max-width: 768px) {
+    .admin-shell .biet-queue-grid-2 {
+      grid-template-columns: 1fr !important;
+    }
+  }
+  .admin-shell button.biet-queue-card .biet-queue-cta {
+    background: rgba(245, 183, 0, 0.16) !important;
+    color: #FFC629 !important;
+    border: 1px solid rgba(245, 183, 0, 0.30) !important;
+    border-radius: 999px !important;
+    padding: 6px 12px !important;
+  }
+  .admin-shell button.biet-queue-card .biet-queue-cta * {
+    color: #FFC629 !important;
+  }
+  .at-day-group + .at-day-group { margin-top: 14px; }
+  .at-day-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    flex-wrap: wrap;
+    padding: 8px 12px;
+    border-radius: 12px;
+    background: rgba(15, 23, 42, 0.04);
+    border: 1px solid rgba(15, 23, 42, 0.07);
+  }
+  .at-daily-row { cursor: pointer; transition: background 0.14s ease; }
+  .at-daily-row:hover td, .at-daily-row:focus-visible td { background: rgba(37, 99, 235, 0.05) !important; }
+  .at-view-cue {
+    display: inline-block;
+    margin-left: 8px;
+    font-size: 0.7rem;
+    font-weight: 700;
+    color: #2563EB;
+    opacity: 0.65;
+    transition: opacity 0.14s ease, transform 0.14s ease;
+  }
+  .at-daily-row:hover .at-view-cue, .at-daily-row:focus-visible .at-view-cue { opacity: 1; transform: translateX(2px); }
+  .at-row-card { width: 100%; cursor: pointer; text-align: left; }
+  .at-row-card:hover { border-color: rgba(37, 99, 235, 0.35); }
+  .at-view-hint { color: #2563EB; margin-left: 4px; }
+  .at-drawer-backdrop { justify-content: flex-end !important; align-items: stretch !important; padding: 0 !important; }
+  .at-drawer-panel {
+    width: min(720px, 100vw) !important;
+    max-width: 100vw !important;
+    height: 100dvh !important;
+    max-height: 100dvh !important;
+    border-radius: 22px 0 0 22px !important;
+    margin: 0 !important;
+    display: flex !important;
+    flex-direction: column !important;
+    padding: 22px 24px !important;
+    overflow: hidden !important;
+  }
+  .at-drawer-panel .modal-header {
+    padding: 14px 16px !important;
+    margin: 0 !important;
+    border-radius: 14px !important;
+  }
+  .at-drawer-panel .table-wrap {
+    overflow-x: auto !important;
+    width: 100% !important;
+  }
+  .at-drawer-panel .table {
+    width: 100% !important;
+    min-width: 0 !important;
+    table-layout: auto !important;
+  }
+  .at-drawer-panel .table th,
+  .at-drawer-panel .table td {
+    padding: 11px 12px !important;
+  }
+  @media (max-width: 520px) {
+    .at-drawer-panel {
+      border-radius: 18px 18px 0 0 !important;
+      width: 100vw !important;
+      padding: 16px !important;
+    }
+    .at-drawer-panel .table th,
+    .at-drawer-panel .table td {
+      padding: 8px 6px !important;
+      white-space: normal !important;
+      font-size: 0.72rem !important;
+    }
+  }
+  .admin-shell .owner-sidebar .unread-pill {
+    flex-shrink: 0 !important;
+    min-width: 20px !important;
+    height: 20px !important;
+    border-radius: 999px !important;
+    background: #F5B800 !important;
+    color: #111722 !important;
+    font-weight: 800 !important;
+    font-size: 0.7rem !important;
+    display: inline-flex !important;
+    align-items: center !important;
+    justify-content: center !important;
   }
 
 </style>
