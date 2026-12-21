@@ -12681,7 +12681,7 @@
             const totalTimeSec = sessions.reduce((acc, x) => acc + x.durationSec, 0);
             const hasActive = sessions.some((x) => x.isActive);
             const firstLoginMs = Math.min(...sessions.map((x) => x.loginMs || 0));
-            const lastActivityMs = Math.max(...sessions.map((x) => x.isActive ? x.lastSeenMs : x.exitMs));
+            const lastActivityMs = Math.max(...sessions.map((x) => x.isActive ? x.lastSeenMs : Math.max(x.loginMs || 0, x.exitMs || 0)));
             return {
               dayKey,
               userKey: sample.userKey,
@@ -12698,9 +12698,11 @@
           });
 
           // Sequence users within each day cleanly (#1, #2, #3...)
-          userRows.sort((a, b) => a.firstLoginMs - b.firstLoginMs);
+          userRows.sort((a, b) => (a.firstLoginMs - b.firstLoginMs) || String(a.userKey || '').localeCompare(String(b.userKey || '')));
           userRows.forEach((r, idx) => { r.seqNum = idx + 1; });
-          const displayRows = sortDir === 'OLDEST' ? userRows : [...userRows].sort((a, b) => b.lastActivityMs - a.lastActivityMs);
+          const displayRows = sortDir === 'OLDEST'
+            ? userRows
+            : [...userRows].sort((a, b) => (b.lastActivityMs - a.lastActivityMs) || (b.firstLoginMs - a.firstLoginMs) || String(a.userKey || '').localeCompare(String(b.userKey || '')));
 
           return {
             dayKey,
@@ -12860,7 +12862,13 @@
           .filter((s) => s.userKey === dr.userKey || (dr.userId && s.userId === dr.userId));
 
         const scopedSessions = scope === 'DAY' ? allSessions.filter((s) => s.dayKey === dr.dayKey) : allSessions;
-        const chronologicalVisits = [...scopedSessions].sort((a, b) => a.loginMs - b.loginMs).map((s, idx) => Object.assign({}, s, { seqNum: idx + 1 }));
+        const compareVisitsAsc = (a, b) => (a.loginMs - b.loginMs)
+          || ((a.exitMs || 0) - (b.exitMs || 0))
+          || String(a.id || '').localeCompare(String(b.id || ''));
+        const chronologicalVisits = [...scopedSessions]
+          .sort(compareVisitsAsc)
+          .map((s, idx) => Object.assign({}, s, { seqNum: idx + 1 }));
+        const displayVisits = [...chronologicalVisits].reverse();
         const totalVisits = chronologicalVisits.length;
         const totalTimeSec = chronologicalVisits.reduce((acc, s) => acc + s.durationSec, 0);
         const roleLbl = ROLE_NAMES[dr.userRole] || dr.userRole || 'Student';
@@ -12898,7 +12906,7 @@
         });
 
         const scopedActions = (scope === 'DAY' ? actions.filter((a) => a.dayKey === dr.dayKey) : actions)
-          .sort((a, b) => b.ms - a.ms);
+          .sort((a, b) => (b.ms - a.ms) || String(b.title || '').localeCompare(String(a.title || '')) || String(b.detail || '').localeCompare(String(a.detail || '')));
 
         return `
           <div class="modal-backdrop at-drawer-backdrop" role="presentation" data-action="close-activity-drawer-backdrop">
@@ -12949,7 +12957,7 @@
                             </tr>
                           </thead>
                           <tbody>
-                            ${chronologicalVisits.map((v) => `
+                            ${displayVisits.map((v) => `
                               <tr>
                                 <td class="mono small" style="white-space:nowrap;"><strong>#${v.seqNum}</strong></td>
                                 <td class="xsmall" style="white-space:nowrap;">${fmtTrackerTs(v.loginMs)}</td>

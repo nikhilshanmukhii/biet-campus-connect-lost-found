@@ -31,6 +31,13 @@
         { "key": "Cache-Control", "value": "no-cache" },
         { "key": "Content-Type", "value": "application/manifest+json; charset=utf-8" }
       ]
+    },
+    {
+      "source": "/.well-known/assetlinks.json",
+      "headers": [
+        { "key": "Cache-Control", "value": "no-cache" },
+        { "key": "Content-Type", "value": "application/json; charset=utf-8" }
+      ]
     }
   ]
 }

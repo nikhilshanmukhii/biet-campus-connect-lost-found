@@ -15,3 +15,10 @@ staging/
 # Dependencies & archives
 node_modules/
 *.zip
+
+# Android TWA build, APKs & signing keys
+android-twa/
+*.keystore
+*.jks
+*.apk
+*.aab

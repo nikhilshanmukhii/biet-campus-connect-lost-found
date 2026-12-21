@@ -1,0 +1,14 @@
+[
+  {
+    "relation": [
+      "delegate_permission/common.handle_all_urls"
+    ],
+    "target": {
+      "namespace": "android_app",
+      "package_name": "edu.biet.lostandfound",
+      "sha256_cert_fingerprints": [
+        "DA:58:60:D3:07:3B:87:AC:F9:75:36:D3:D4:7C:80:9C:C2:1B:E6:25:5A:9E:5D:15:BA:99:90:AB:59:6B:B3:C3"
+      ]
+    }
+  }
+]
