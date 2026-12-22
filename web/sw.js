@@ -2,9 +2,10 @@
 'use strict';
 
 const APP_ORIGIN = 'https://biet-campus-connect.vercel.app';
-const SHELL_CACHE = 'biet-lf-shell-v20';
+const SHELL_CACHE = 'biet-lf-shell-v26';
 const SHELL_ASSETS = [
   '/',
+  '/offline.html',
   '/manifest.webmanifest',
   '/assets/icon-192.png',
   '/assets/icon-512.png',
@@ -40,9 +41,10 @@ function isCacheableShellRequest(req) {
   } catch (_err) {
     return false;
   }
-  // NEVER cache cross-origin (Supabase API/auth, CDNs, fonts) or env-config.js
+  // NEVER cache cross-origin (Supabase API/auth, CDNs, fonts), env-config.js, sw.js, or OAuth callbacks
   if (url.origin !== self.location.origin) return false;
-  if (url.pathname === '/env-config.js' || url.pathname === '/sw.js') return false;
+  if (url.hostname.endsWith('.supabase.co')) return false;
+  if (url.pathname === '/env-config.js' || url.pathname === '/sw.js' || url.pathname.startsWith('/auth/callback')) return false;
   if (req.mode === 'navigate') return true;
   return SHELL_ASSETS.includes(url.pathname) || url.pathname.startsWith('/assets/');
 }
@@ -88,7 +90,9 @@ self.addEventListener('fetch', function (event) {
         return res;
       }).catch(function () {
         return caches.open(SHELL_CACHE).then(function (cache) {
-          return cache.match(cacheKey);
+          return cache.match('/offline.html').then(function (offlinePage) {
+            return offlinePage || cache.match(cacheKey);
+          });
         });
       })
     );

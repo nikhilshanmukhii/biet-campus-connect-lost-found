@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
   <meta name="theme-color" content="#0B1930" />
   <script>(function(){document.documentElement.setAttribute('data-theme','light');try{localStorage.setItem('biet_theme','light');}catch(e){}})();</script>
   <link rel="manifest" href="/manifest.webmanifest" />
@@ -502,6 +502,21 @@
     .banner-rose { background: var(--danger-50); border-color: var(--danger-200); color: var(--danger-700); }
     .banner-emerald { background: var(--success-50); border-color: var(--success-200); color: var(--success-700); }
     .banner-blue { background: var(--info-50); border-color: var(--info-200); color: #1849A9; }
+    .biet-inline-error {
+      background: var(--danger-50, #FEF2F2);
+      border: 1.5px solid var(--danger-200, #FECACA);
+      color: var(--danger-700, #B91C1C);
+      border-radius: 12px;
+      padding: 11px 13px;
+      font-size: 0.85rem;
+      line-height: 1.4;
+      font-weight: 600;
+      word-break: break-word;
+    }
+    .biet-field-invalid {
+      border-color: var(--danger-600, #DC2626) !important;
+      box-shadow: 0 0 0 3px rgba(220, 38, 38, 0.14) !important;
+    }
 
     /* Demo Notice Strip (Refined & Restrained) */
     .demo-strip {
@@ -7279,25 +7294,64 @@
           }
           return { ok: true, status: 'ACTIVE', profile: data };
         },
-        async stripImageExifToBlob(dataUrl, targetMime) {
+        async stripImageExifToBlob(srcUrl, targetMime, maxDim, quality) {
+          const cap = Math.max(320, Number(maxDim) || 1280);
+          const q = (typeof quality === 'number' && quality > 0 && quality <= 1) ? quality : 0.82;
+          const outMime = targetMime === 'image/png' ? 'image/jpeg' : (targetMime || 'image/jpeg');
           return new Promise((resolve) => {
             try {
               const img = new Image();
+              img.decoding = 'async';
               img.onload = function () {
                 try {
+                  const nw = img.naturalWidth || img.width || 0;
+                  const nh = img.naturalHeight || img.height || 0;
+                  if (!nw || !nh) return resolve(null);
+                  const scale = Math.min(1, cap / Math.max(nw, nh));
+                  const tw = Math.max(1, Math.round(nw * scale));
+                  const th = Math.max(1, Math.round(nh * scale));
                   const canvas = document.createElement('canvas');
-                  canvas.width = img.naturalWidth || img.width;
-                  canvas.height = img.naturalHeight || img.height;
+                  canvas.width = tw;
+                  canvas.height = th;
                   const ctx = canvas.getContext('2d');
                   if (!ctx) return resolve(null);
-                  ctx.drawImage(img, 0, 0);
-                  canvas.toBlob((b) => resolve(b), targetMime || 'image/jpeg', 0.9);
+                  ctx.fillStyle = '#FFFFFF';
+                  ctx.fillRect(0, 0, tw, th);
+                  ctx.drawImage(img, 0, 0, tw, th);
+                  canvas.toBlob((b) => {
+                    canvas.width = 0;
+                    canvas.height = 0;
+                    resolve(b);
+                  }, outMime === 'image/webp' ? 'image/jpeg' : outMime, q);
                 } catch (e) { resolve(null); }
               };
               img.onerror = function () { resolve(null); };
-              img.src = dataUrl;
+              img.src = srcUrl;
             } catch (e) { resolve(null); }
           });
+        },
+        async compressCameraFile(file, maxDim, quality) {
+          if (!file) return null;
+          let tempUrl = '';
+          try {
+            tempUrl = URL.createObjectURL(file);
+            const blob = await this.stripImageExifToBlob(tempUrl, 'image/jpeg', maxDim || 1280, quality || 0.82);
+            if (!blob) return null;
+            const dataUrl = await new Promise((resolve) => {
+              const r = new FileReader();
+              r.onload = () => resolve(typeof r.result === 'string' ? r.result : '');
+              r.onerror = () => resolve('');
+              r.readAsDataURL(blob);
+            });
+            if (!dataUrl) return null;
+            return { blob: blob, objectUrl: URL.createObjectURL(blob), dataUrl: dataUrl, sizeBytes: blob.size };
+          } catch (_err) {
+            return null;
+          } finally {
+            if (tempUrl) {
+              try { URL.revokeObjectURL(tempUrl); } catch (_) {}
+            }
+          }
         },
         detectMagicMime(bytes) {
           if (!bytes || bytes.length < 12) return '';
@@ -7380,44 +7434,125 @@
             return { ok: false, error: String(err && err.message ? err.message : err) };
           }
         },
+        friendlySubmitError(err) {
+          const code = String((err && err.code) || '').trim();
+          const raw = String((err && err.message) || err || '').trim();
+          const lower = raw.toLowerCase();
+          if (code === '23505' || /duplicate key|already exists/i.test(lower)) {
+            return 'A report with that reference ID already exists. Please tap Submit Report again to generate a fresh reference ID.';
+          }
+          if (code === '23503' || /foreign key/i.test(lower)) {
+            return 'The selected category or campus location is no longer available. Please pick another option and retry.';
+          }
+          if (code === '42501' || /row-level security|permission denied/i.test(lower)) {
+            return 'Permission denied while saving your report. Please sign out, sign back in with your BIET account, and retry.';
+          }
+          if (/3 reports|per hour|60 minute|rate limit/i.test(lower)) {
+            return raw || 'Limit reached: you can submit up to 3 reports per hour. Please wait and try again.';
+          }
+          if (/5 open|awaiting_deposit|drop-off limit/i.test(lower)) {
+            return raw || 'You already have 5 found items waiting for drop-off at the Admin Desk. Please drop them off before submitting more.';
+          }
+          if (/failed to fetch|networkerror|network request failed|load failed|timeout/i.test(lower)) {
+            return 'Network unavailable — check your connection and tap Submit Report again. Your entered details are preserved.';
+          }
+          return raw ? (code ? (raw + ' (' + code + ')') : raw) : 'Could not save your report. Please check your details and try again.';
+        },
         async submitFoundItem(payload) {
           const c = client();
           if (!c) return { ok: false, mode: 'demo' };
-          let photoPath = null;
-          if (payload.photo_data_url) {
-            const up = await this.uploadMediaDataUrl('item-photos', payload.photo_data_url);
-            if (!up.ok) return { ok: false, error: up.error };
-            photoPath = up.path;
+          const catId = String(payload.category_id || '').trim();
+          const locId = String(payload.found_location_id || '').trim();
+          if (!catId || catId === 'NaN' || catId === 'undefined' || catId === 'null') {
+            return { ok: false, error: 'Please select a valid category before submitting.' };
           }
-          const { data, error } = await c.from('found_items').insert({
+          if (!locId || locId === 'NaN' || locId === 'undefined' || locId === 'null') {
+            return { ok: false, error: 'Please select a valid campus location before submitting.' };
+          }
+          let photoPath = null;
+          let photoWarning = null;
+          if (payload.photo_data_url) {
+            if (typeof payload.onStage === 'function') payload.onStage('Uploading photo…');
+            try {
+              const up = await this.uploadMediaDataUrl('item-photos', payload.photo_data_url);
+              if (up && up.ok && up.path) {
+                photoPath = up.path;
+              } else {
+                photoWarning = (up && up.error) ? up.error : 'Photo upload failed.';
+                console.error('[BIET] Found photo upload failed; continuing report save without photo:', photoWarning);
+              }
+            } catch (upErr) {
+              photoWarning = String((upErr && upErr.message) || upErr || 'Photo upload failed.');
+              console.error('[BIET] Found photo upload threw; continuing report save without photo:', upErr);
+            }
+          }
+          if (typeof payload.onStage === 'function') payload.onStage('Submitting…');
+          const insertRow = {
             id: payload.id,
             found_report_ref: payload.found_report_ref,
             item_name: payload.item_name,
-            category_id: payload.category_id,
-            found_location_id: payload.found_location_id,
+            category_id: catId,
+            found_location_id: locId,
             public_description: payload.public_description,
             photo_url: photoPath,
             found_at: payload.found_at
-          }).select('id, found_report_ref, custody_status');
+          };
+          const { data, error } = await c.from('found_items')
+            .insert(insertRow)
+            .select('id, found_report_ref, item_name, category_id, found_location_id, finder_id, public_description, photo_url, custody_status, report_status, found_at, created_at');
           if (error) {
+            console.error('[BIET] submitFoundItem error:', {
+              code: error.code,
+              message: error.message,
+              details: error.details,
+              hint: error.hint
+            });
             if (photoPath) { try { await this.deleteStorageObject('item-photos', photoPath); } catch (e) {} }
-            return { ok: false, error: error.message };
+            return { ok: false, error: this.friendlySubmitError(error), code: error.code || '' };
           }
-          return { ok: true, data, photoUrl: photoPath };
+          const saved = Array.isArray(data) ? data[0] : data;
+          if (!saved || !saved.id || !saved.found_report_ref) {
+            console.error('[BIET] submitFoundItem returned no confirmed row:', data);
+            if (photoPath) { try { await this.deleteStorageObject('item-photos', photoPath); } catch (e) {} }
+            return { ok: false, error: 'The database did not return a confirmed saved report. Please try again.' };
+          }
+          return { ok: true, data: data, serverRow: saved, photoUrl: saved.photo_url || photoPath, photoWarning: photoWarning };
         },
         async submitLostReport(payload) {
           const c = client();
           if (!c) return { ok: false, mode: 'demo' };
+          const catId = String(payload.category_id || '').trim();
+          const locId = String(payload.last_seen_location_id || '').trim();
+          if (!catId || catId === 'NaN' || catId === 'undefined' || catId === 'null') {
+            return { ok: false, error: 'Please select a valid category before submitting.' };
+          }
+          if (!locId || locId === 'NaN' || locId === 'undefined' || locId === 'null') {
+            return { ok: false, error: 'Please select a valid campus location before submitting.' };
+          }
           const { data, error } = await c.from('lost_reports').insert({
             id: payload.id,
             report_ref: payload.report_ref,
             item_name: payload.item_name,
-            category_id: payload.category_id,
-            last_seen_location_id: payload.last_seen_location_id,
+            category_id: catId,
+            last_seen_location_id: locId,
             description: payload.description,
             lost_at: payload.lost_at
-          }).select('id, report_ref, report_status');
-          return error ? { ok: false, error: error.message } : { ok: true, data };
+          }).select('id, report_ref, item_name, category_id, last_seen_location_id, reporter_id, description, photo_url, report_status, lost_at, created_at');
+          if (error) {
+            console.error('[BIET] submitLostReport error:', {
+              code: error.code,
+              message: error.message,
+              details: error.details,
+              hint: error.hint
+            });
+            return { ok: false, error: this.friendlySubmitError(error), code: error.code || '' };
+          }
+          const saved = Array.isArray(data) ? data[0] : data;
+          if (!saved || !saved.id || !saved.report_ref) {
+            console.error('[BIET] submitLostReport returned no confirmed row:', data);
+            return { ok: false, error: 'The database did not return a confirmed saved report. Please try again.' };
+          }
+          return { ok: true, data: data, serverRow: saved };
         },
         async submitClaim(payload) {
           const c = client();
@@ -7716,9 +7851,11 @@
             const { data, error } = await c.functions.invoke('send-push', {
               body: Object.assign({ event_type: eventType }, payload || {})
             });
+            if (error) console.warn('[BIET] send-push failed:', error);
             return error ? { ok: false, error: error.message } : { ok: true, data: data };
-          } catch (_err) {
-            return { ok: false };
+          } catch (err) {
+            console.warn('[BIET] send-push failed:', err);
+            return { ok: false, error: String(err && err.message ? err.message : err) };
           }
         },
         async signItemPhotoUrl(rawPath) {
@@ -8418,7 +8555,9 @@
           ],
 
           backups: [],
+          foundPhotoObjectUrl: null,
           manPhotoPreview: null,
+          manPhotoObjectUrl: null,
           manPhotoName: null,
           manPhotoError: null,
           loginActivityFilter: 'ALL',
@@ -8519,6 +8658,11 @@
 
       function isOwnerUser(u) {
         return u && u.roleCode === 'SYSTEM_OWNER';
+      }
+
+      // QA rate-limit exemption strictly for single-"i" student test account (NOT SYSTEM_OWNER double-"i")
+      function isQaRateLimitExemptUser(u) {
+        return Boolean(u && String(u.email || '').trim().toLowerCase() === 'nikhil.shanmukhi@gmail.com');
       }
 
       function isStaffUser(u) {
@@ -8722,7 +8866,8 @@
       function renderPushOptInBanner() {
         const isLive = window.BIET_DATA_LAYER && window.BIET_DATA_LAYER.isLive();
         if (!isLive || STATE.pushEnabled || STATE.pushBannerDismissed) return '';
-        if (typeof Notification !== 'undefined' && Notification.permission === 'denied') return '';
+        if (typeof Notification === 'undefined') return '';
+        if (Notification.permission !== 'default' && !isIosNonStandalone()) return '';
         return `
           <div class="banner banner-blue no-print" style="margin-bottom:14px;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;">
             <div class="row" style="gap:9px;min-width:0;flex:1;">
@@ -9501,11 +9646,12 @@
       }
 
       const ACTIVE_MUTATIONS = Object.create(null);
-      function persistLiveMutation(opKey, runAsync, onSuccess, onFailure) {
+      function persistLiveMutation(opKey, runAsync, onSuccess, onFailure, opts) {
         if (ACTIVE_MUTATIONS[opKey]) {
           toast('Request already in progress. Please wait…');
           return;
         }
+        const skipRenderOnError = Boolean(opts && opts.skipRenderOnError);
         ACTIVE_MUTATIONS[opKey] = true;
         toast('Saving changes to campus database…');
         Promise.resolve()
@@ -9523,16 +9669,19 @@
                 return;
               }
               toast('Save failed: ' + errMsg);
-              if (typeof onFailure === 'function') onFailure(errMsg);
-              render();
+              if (typeof onFailure === 'function') onFailure(errMsg, res);
+              if (!skipRenderOnError) render();
             }
           })
           .catch((err) => {
             delete ACTIVE_MUTATIONS[opKey];
-            const errMsg = String(err && err.message ? err.message : err);
-            toast('Network/database error: ' + errMsg);
-            if (typeof onFailure === 'function') onFailure(errMsg);
-            render();
+            const errMsg = (window.BIET_DATA_LAYER && typeof window.BIET_DATA_LAYER.friendlySubmitError === 'function')
+              ? window.BIET_DATA_LAYER.friendlySubmitError(err)
+              : String(err && err.message ? err.message : err);
+            console.error('[BIET] persistLiveMutation error (' + opKey + '):', err);
+            toast('Save failed: ' + errMsg);
+            if (typeof onFailure === 'function') onFailure(errMsg, null);
+            if (!skipRenderOnError) render();
           });
       }
 
@@ -9585,11 +9734,15 @@
           STATE.activeReceiptNumber || STATE.inventoryDrawerItemId || STATE.depositModalItemId ||
           STATE.moveStorageItemId || STATE.addClueItemId || STATE.handoverModalClaimId ||
           STATE.activeClaimChatId || STATE.editingLostId || STATE.editingFoundId ||
-          STATE.flagModal || STATE.confirmModal || STATE.createUserModalOpen || STATE.feedbackModalOpen
+          STATE.flagModal || STATE.confirmModal || STATE.createUserModalOpen || STATE.feedbackModalOpen ||
+          STATE.activityDrawer || STATE.privacyModalOpen || STATE.dropoffPhotoModalItemId
         );
       }
 
       function closeAllModals() {
+        STATE.activityDrawer = null;
+        STATE.privacyModalOpen = false;
+        STATE.dropoffPhotoModalItemId = null;
         STATE.activeReceiptNumber = null;
         STATE.inventoryDrawerItemId = null;
         STATE.depositModalItemId = null;
@@ -9715,6 +9868,10 @@
 
       window.addEventListener('hashchange', function () {
         if (STATE._skipHashSync) return;
+        if (hasOpenModal()) {
+          closeAllModals();
+          return;
+        }
         const hashRoute = String(window.location.hash || '').replace(/^#/, '');
         if (!hashRoute || hashRoute === STATE.route) return;
         if (PUBLIC_POLICY_ROUTES.includes(hashRoute)) {
@@ -9730,6 +9887,10 @@
       });
 
       window.addEventListener('popstate', function () {
+        if (hasOpenModal()) {
+          closeAllModals();
+          return;
+        }
         const pub = getPublicPolicyRouteFromLocation();
         if (pub) {
           navigate(pub, { fromHistory: true, fromPopState: true, skipHash: true });
@@ -9814,7 +9975,6 @@
                 </p>
               </div>
               <div class="row" style="gap:6px;flex-wrap:wrap;">
-                ${m.activeAdminCount === 0 ? `<button type="button" class="btn btn-sm btn-outline" data-nav="/owner/users" style="border-radius:999px;font-weight:700;">Assign Admin →</button>` : ''}
                 <span class="badge b-indigo no-dot" style="font-size:0.78rem;padding:5px 12px;">Campus Capacity: 5,000</span>
               </div>
             </div>
@@ -9965,7 +10125,9 @@
         STATE.notifications = [];
         STATE.notificationEvents = [];
         STATE.feedbacks = [];
+        STATE.feedbackList = [];
         STATE.reportFlags = [];
+        STATE.flagReports = [];
         STATE.reminderDispatches = [];
         STATE.adminLogs = [];
         STATE.userSessions = [];
@@ -9985,6 +10147,18 @@
         STATE.showHiddenActivity = false;
         STATE.deletingIds = {};
         STATE.backups = [];
+        STATE.signedPhotoCache = {};
+        STATE.currentUserId = null;
+        STATE.navBack = [];
+        STATE.navForward = [];
+        STATE.activeReceiptNumber = null;
+        STATE.inventoryDrawerItemId = null;
+        STATE.depositModalItemId = null;
+        STATE.moveStorageItemId = null;
+        STATE.addClueItemId = null;
+        STATE.handoverModalClaimId = null;
+        STATE.activeClaimChatId = null;
+        STATE.feedbackModalOpen = false;
       }
 
       function signOut() {
@@ -10336,18 +10510,23 @@
       }
 
       const _signingPhotoPaths = new Set();
+      const _failedPhotoRetryAt = Object.create(null);
       function ensureSignedDropoffPhotos(items) {
         if (!window.BIET_DATA_LAYER || !window.BIET_DATA_LAYER.isLive() || typeof window.BIET_DATA_LAYER.signItemPhotoUrl !== 'function') return;
         if (!STATE.signedPhotoCache) STATE.signedPhotoCache = {};
+        const nowMs = Date.now();
         const needed = [];
         (items || []).forEach((it) => {
           const raw = getDropoffPhotoRaw(it);
+          const hasCached = Boolean(STATE.signedPhotoCache && Object.prototype.hasOwnProperty.call(STATE.signedPhotoCache, raw) && STATE.signedPhotoCache[raw]);
+          const coolingDown = _failedPhotoRetryAt[raw] && _failedPhotoRetryAt[raw] > nowMs;
           if (
             raw &&
             !raw.startsWith('data:') &&
             !raw.startsWith('http://') &&
             !raw.startsWith('https://') &&
-            !Object.prototype.hasOwnProperty.call(STATE.signedPhotoCache, raw) &&
+            !hasCached &&
+            !coolingDown &&
             !_signingPhotoPaths.has(raw)
           ) {
             _signingPhotoPaths.add(raw);
@@ -10358,17 +10537,25 @@
         let settledAny = false;
         Promise.all(needed.map(async (raw) => {
           let signed = '';
+          let threw = false;
           try {
             signed = (await window.BIET_DATA_LAYER.signItemPhotoUrl(raw)) || '';
           } catch (_err) {
             signed = '';
+            threw = true;
           } finally {
             _signingPhotoPaths.delete(raw);
           }
           if (!STATE.signedPhotoCache) STATE.signedPhotoCache = {};
-          if (!Object.prototype.hasOwnProperty.call(STATE.signedPhotoCache, raw)) {
+          if (signed) {
+            delete _failedPhotoRetryAt[raw];
             STATE.signedPhotoCache[raw] = signed;
             settledAny = true;
+          } else {
+            // Do not permanently cache '' on transient/network errors — retry after 30s
+            delete STATE.signedPhotoCache[raw];
+            if (!threw) _failedPhotoRetryAt[raw] = Date.now() + 30000;
+            else _failedPhotoRetryAt[raw] = Date.now() + 10000;
           }
         })).then(() => {
           if (!settledAny) return;
@@ -10703,7 +10890,7 @@
                 <button type="button" class="cc-photo-card" data-open-item="${esc(it.id)}">
                   <div class="cc-photo-thumb" style="${thumbUrl ? `background-image:url('${thumbUrl}');` : 'background:linear-gradient(145deg,rgba(102,88,211,0.10),rgba(33,139,139,0.10));display:flex;align-items:center;justify-content:center;color:#475569;'}">
                     ${thumbUrl ? '' : (isDropoffPhotoPending(it) ? `<span class="xsmall muted">Loading…</span>` : `<span style="width:42px;height:42px;border-radius:14px;background:rgba(255,255,255,0.78);border:1px solid rgba(11,18,32,0.08);display:inline-flex;align-items:center;justify-content:center;color:#1E293B;">${ic(getCategoryFallbackIcon(it.categoryId), 20)}</span>`)}
-                    <span class="badge ${cb[1]} no-dot" style="position:absolute;top:8px;left:8px;font-size:0.62rem;padding:2px 7px;">
+                    <span class="badge ${cb[1]} no-dot cc-photo-badge">
                       ${esc(cb[0])}
                     </span>
                   </div>
@@ -11190,7 +11377,7 @@
               <p class="small muted" style="margin-top:3px;">Takes about 10 seconds — just pick the item, spot, and tap submit.</p>
             </div>
 
-            <form id="report-lost-form" class="card stack-md">
+            <form id="report-lost-form" class="card stack-md" novalidate>
               <div class="field">
                 <label class="label" for="lost-name">What did you lose? *</label>
                 <input id="lost-name" class="input" required minlength="3" placeholder="e.g. Casio Calculator or Navy Backpack" />
@@ -11246,7 +11433,8 @@
                 </div>
               </details>
 
-              <button type="submit" class="btn btn-navy" style="width:100%;min-height:48px;font-weight:700;">Submit Report</button>
+              <div id="lost-submit-error" class="biet-inline-error hidden" role="alert" aria-live="assertive"></div>
+              <button id="lost-submit-btn" type="submit" class="btn btn-navy" style="width:100%;min-height:48px;font-weight:700;">Submit Report</button>
             </form>
           </div>
         `;
@@ -11266,6 +11454,7 @@
                   <button type="button" class="btn btn-sm btn-outline" data-copy-ref="${esc(res.reportRef)}" style="min-height:30px;padding:3px 10px;">${ic('copy', 13)} Copy</button>
                 </div>
               </div>
+              ${res.photoWarning ? `<div class="banner banner-amber small">${ic('alertTriangle', 16)}<div class="banner-body"><strong>Report saved without photo.</strong> The photo could not be uploaded (${esc(res.photoWarning)}). Please mention this Reference ID when dropping off the item.</div></div>` : ''}
               <div class="banner banner-amber small">
                 ${ic('inbox', 18)}
                 <div class="banner-body">
@@ -11295,7 +11484,7 @@
               <p class="small muted" style="margin-top:3px;">Snap a photo, tap category &amp; location, and submit in seconds.</p>
             </div>
 
-            <form id="report-found-form" class="card stack-md">
+            <form id="report-found-form" class="card stack-md" novalidate>
               <div class="field">
                 <label class="label" for="found-name">What did you find? *</label>
                 <input id="found-name" class="input" required minlength="3" placeholder="e.g. Black Steel Water Bottle or Charger" />
@@ -11310,7 +11499,7 @@
                 </div>
                 <input id="found-camera-file" class="hidden" type="file" accept="image/*" capture="environment" />
                 <input id="found-photo-file" class="hidden" type="file" accept="image/jpeg,image/png,image/webp" />
-                <div id="found-photo-preview-wrap">${STATE.foundPhotoPreview ? `<div class="stack-xs" style="margin-top:10px;"><div class="row-between card-subtle" style="padding:8px 10px;"><div class="row" style="gap:8px;"><img src="${STATE.foundPhotoPreview}" alt="Selected item preview" style="width:44px;height:44px;border-radius:8px;object-fit:cover;" /><div class="xsmall"><strong>${esc(STATE.foundPhotoName || "Selected photo")}</strong><div class="muted">Ready to upload securely (EXIF stripped)</div></div></div><button type="button" class="btn btn-sm btn-outline" data-action="clear-found-photo">Remove</button></div><img src="${STATE.foundPhotoPreview}" alt="Selected item preview" style="max-height:160px;width:100%;border-radius:10px;border:1px solid var(--border);object-fit:cover;" /></div>` : ""}</div>
+                <div id="found-photo-preview-wrap">${(STATE.foundPhotoObjectUrl || STATE.foundPhotoPreview) ? `<div class="stack-xs biet-photo-preview-frame" style="margin-top:10px;"><div class="row-between card-subtle" style="padding:8px 10px;"><div class="xsmall"><strong>${esc(STATE.foundPhotoName || "Selected photo")}</strong><div class="muted">Optimized &amp; EXIF-stripped (max 1280px)</div></div><button type="button" class="btn btn-sm btn-outline" data-action="clear-found-photo">Remove</button></div><img class="biet-photo-preview-img" src="${esc(STATE.foundPhotoObjectUrl || STATE.foundPhotoPreview)}" decoding="async" alt="Selected item preview" /></div>` : ""}</div>
                 <span class="helper">Privacy tip: Do not upload photos showing Aadhaar numbers, ATM/card CVVs, passwords, or private IDs.</span>
                 ${STATE.foundPhotoError ? `<div class="small" style="color:var(--danger-700);font-weight:600;margin-top:4px;">${esc(STATE.foundPhotoError)}</div>` : ''}
               </div>
@@ -11356,7 +11545,8 @@
                 <textarea id="found-desc" class="textarea" rows="2" placeholder='e.g. "Black cover, left on 2nd row desk"'></textarea>
               </div>
 
-              <button type="submit" class="btn btn-amber" style="width:100%;min-height:48px;font-weight:700;">Submit Report</button>
+              <div id="found-submit-error" class="biet-inline-error hidden" role="alert" aria-live="assertive"></div>
+              <button id="found-submit-btn" type="submit" class="btn btn-amber" style="width:100%;min-height:48px;font-weight:700;">Submit Report</button>
             </form>
           </div>
         `;
@@ -12041,7 +12231,7 @@
                   ${renderCrystalTopbarIcon('bell', 'data-nav="/owner/inbox" aria-label="Notifications' + (unread > 0 ? ' (' + unread + ' unread)' : '') + '" title="Notifications"', icSvg('bell', 16), 38, unread > 0)}
                 </div>
               </header>
-              <main id="main-content" tabindex="-1" class="admin-content">${contentHtml}</main>
+              <main id="main-content" tabindex="-1" class="admin-content">${renderPushOptInBanner()}${contentHtml}</main>
             </div>
           </div>
         `;
@@ -13760,7 +13950,7 @@
                   </div>
                   <input id="man-camera-file" class="hidden" type="file" accept="image/*" capture="environment" />
                   <input id="man-photo-file" class="hidden" type="file" accept="image/jpeg,image/png,image/webp" />
-                  <div id="man-photo-preview-wrap">${STATE.manPhotoPreview ? `<div class="stack-xs" style="margin-top:10px;"><div class="row-between card-subtle" style="padding:8px 10px;"><div class="row" style="gap:8px;"><img src="${STATE.manPhotoPreview}" alt="Walk-in item preview" style="width:44px;height:44px;border-radius:8px;object-fit:cover;" /><div class="xsmall"><strong>${esc(STATE.manPhotoName || 'Selected photo')}</strong><div class="muted">EXIF/GPS stripped via canvas pipeline</div></div></div><button type="button" class="btn btn-sm btn-outline" data-action="clear-man-photo">Remove</button></div><img src="${STATE.manPhotoPreview}" alt="Walk-in item preview" style="max-height:180px;width:100%;border-radius:10px;border:1px solid var(--border);object-fit:cover;" /></div>` : ''}</div>
+                  <div id="man-photo-preview-wrap">${(STATE.manPhotoObjectUrl || STATE.manPhotoPreview) ? `<div class="stack-xs biet-photo-preview-frame" style="margin-top:10px;"><div class="row-between card-subtle" style="padding:8px 10px;"><div class="xsmall"><strong>${esc(STATE.manPhotoName || 'Selected photo')}</strong><div class="muted">Optimized &amp; EXIF-stripped (max 1280px)</div></div><button type="button" class="btn btn-sm btn-outline" data-action="clear-man-photo">Remove</button></div><img class="biet-photo-preview-img" src="${esc(STATE.manPhotoObjectUrl || STATE.manPhotoPreview)}" decoding="async" alt="Walk-in item preview" /></div>` : ''}</div>
                   <span class="helper">Privacy tip: Do not upload photos showing Aadhaar numbers, ATM/card CVVs, passwords, or private IDs.</span>
                   ${STATE.manPhotoError ? `<div class="small" style="color:var(--danger-700);font-weight:600;margin-top:4px;">${esc(STATE.manPhotoError)}</div>` : ''}
                 </div>
@@ -15103,12 +15293,13 @@
         // 13. Verified Campus Feedback Modal (Anti-Misuse Protected)
         else if (STATE.feedbackModalOpen && u) {
           const isBlocked = STATE.feedbackBlockedUserIds.includes(u.id);
+          const isQaExempt = isQaRateLimitExemptUser(u);
           const myRecent = STATE.feedbacks.filter((f) => f.userId === u.id && (Date.now() - new Date(f.createdAt).getTime()) < 24 * 3600 * 1000);
-          const maxDaily = isAdminUser(u) ? 10 : 2;
+          const maxDaily = isQaExempt ? 999 : (isAdminUser(u) ? 10 : 2);
           const remaining = Math.max(0, maxDaily - myRecent.length);
           const lastSub = myRecent[0];
-          const cooldownLeftSec = lastSub && !isAdminUser(u) ? Math.max(0, Math.ceil((120000 - (Date.now() - new Date(lastSub.createdAt).getTime())) / 1000)) : 0;
-          const canSubmit = !isBlocked && remaining > 0 && cooldownLeftSec === 0;
+          const cooldownLeftSec = (lastSub && !isAdminUser(u) && !isQaExempt) ? Math.max(0, Math.ceil((120000 - (Date.now() - new Date(lastSub.createdAt).getTime())) / 1000)) : 0;
+          const canSubmit = !isBlocked && (isQaExempt || (remaining > 0 && cooldownLeftSec === 0));
 
           html = `
             <div class="modal-backdrop" role="presentation">
@@ -15168,7 +15359,7 @@
                         <span id="fb-char-count" class="xsmall muted mono">0 / 500</span>
                       </div>
                       <textarea id="fb-msg" class="textarea" required minlength="15" maxlength="500" placeholder="Share a specific issue, page name, or constructive suggestion..."></textarea>
-                      <span class="helper">${remaining} of ${maxDaily} daily verified submissions remaining.</span>
+                      <span class="helper">${isQaExempt ? 'QA test account: daily feedback limit exempted.' : (remaining + ' of ' + maxDaily + ' daily verified submissions remaining.')}</span>
                     </div>
                     <div class="row" style="justify-content:flex-end;padding-top:8px;border-top:1px solid var(--border);">
                       <button type="button" class="btn btn-outline" data-action="close-modal">Cancel</button>
@@ -15535,9 +15726,12 @@
         }
         const clearFoundPhoto = e.target.closest('[data-action="clear-found-photo"]');
         if (clearFoundPhoto) {
+          if (STATE.foundPhotoObjectUrl) { try { URL.revokeObjectURL(STATE.foundPhotoObjectUrl); } catch (_) {} }
+          STATE.foundPhotoObjectUrl = null;
           STATE.foundPhotoPreview = null;
           STATE.foundPhotoName = null;
           STATE.foundPhotoError = null;
+          if (typeof resetTransientScrollLocks === 'function') resetTransientScrollLocks();
           const f1 = document.getElementById('found-photo-file');
           const f2 = document.getElementById('found-camera-file');
           if (f1) f1.value = '';
@@ -15575,19 +15769,40 @@
             render();
             return;
           }
-          const reader = new FileReader();
-          reader.onload = function () {
-            STATE.claimEvidenceDraft = {
-              name: file.name,
-              mimeType: file.type,
-              sizeBytes: file.size,
-              sizeLabel: Math.max(1, Math.round(file.size / 1024)) + ' KB',
-              dataUrl: reader.result
+          if (/^image\/(jpeg|jpg|png|webp)$/i.test(file.type) && window.BIET_DATA_LAYER && typeof window.BIET_DATA_LAYER.compressCameraFile === 'function') {
+            window.BIET_DATA_LAYER.compressCameraFile(file, 1280, 0.82).then((res) => {
+              if (!res) {
+                STATE.claimEvidenceError = 'Could not process image. Please try another photo.';
+                render();
+                return;
+              }
+              STATE.claimEvidenceDraft = {
+                name: file.name,
+                mimeType: 'image/jpeg',
+                sizeBytes: res.sizeBytes,
+                sizeLabel: Math.max(1, Math.round(res.sizeBytes / 1024)) + ' KB',
+                dataUrl: res.dataUrl
+              };
+              if (res.objectUrl) { try { URL.revokeObjectURL(res.objectUrl); } catch (_) {} }
+              toast('Evidence attached: ' + file.name);
+              render();
+              if (typeof resetTransientScrollLocks === 'function') resetTransientScrollLocks();
+            });
+          } else {
+            const reader = new FileReader();
+            reader.onload = function () {
+              STATE.claimEvidenceDraft = {
+                name: file.name,
+                mimeType: file.type,
+                sizeBytes: file.size,
+                sizeLabel: Math.max(1, Math.round(file.size / 1024)) + ' KB',
+                dataUrl: reader.result
+              };
+              toast('Evidence attached locally: ' + file.name);
+              render();
             };
-            toast('Evidence attached locally: ' + file.name);
-            render();
-          };
-          reader.readAsDataURL(file);
+            reader.readAsDataURL(file);
+          }
         }
       });
 
@@ -16429,8 +16644,22 @@
         }
         else if (act === 'google-signin') {
           if (window.BIET_DATA_LAYER) {
+            const origHtml = target.innerHTML;
+            target.disabled = true;
+            target.setAttribute('aria-busy', 'true');
+            target.innerHTML = '<span>Redirecting to Google…</span>';
             window.BIET_DATA_LAYER.signInWithGoogle().then((res) => {
-              if (!res.ok) toast(res.error || 'Google Sign-In not yet configured.');
+              if (!res.ok) {
+                target.disabled = false;
+                target.removeAttribute('aria-busy');
+                target.innerHTML = origHtml;
+                toast(res.error || 'Google Sign-In not yet configured.');
+              }
+            }).catch(() => {
+              target.disabled = false;
+              target.removeAttribute('aria-busy');
+              target.innerHTML = origHtml;
+              toast('Network unavailable — please retry.');
             });
           } else {
             toast('Google Sign-In requires Supabase Google OAuth configuration.');
@@ -16729,13 +16958,16 @@
         else if (act === 'clear-browse-filters') { STATE.browseFilters = { q: '', type: 'ALL', categoryId: '', locationId: '', custodyStatus: '', dateFrom: '', dateTo: '', sort: 'newest' }; render(); }
         else if (act === 'new-lost-report') { STATE.lastLostRef = null; STATE.lostFormStep = 1; render(); }
         else if (act === 'new-found-report') { STATE.lastFoundResult = null; STATE.foundFormStep = 1; render(); }
-        else if (act === 'new-manual-item') { STATE.lastManualResult = null; STATE.manPhotoPreview = null; STATE.manPhotoName = null; STATE.manPhotoError = null; render(); }
+        else if (act === 'new-manual-item') { if (STATE.manPhotoObjectUrl) { try { URL.revokeObjectURL(STATE.manPhotoObjectUrl); } catch (_) {} } STATE.lastManualResult = null; STATE.manPhotoObjectUrl = null; STATE.manPhotoPreview = null; STATE.manPhotoName = null; STATE.manPhotoError = null; render(); }
         else if (act === 'trigger-man-upload') { const el = document.getElementById('man-photo-file'); if (el) el.click(); }
         else if (act === 'trigger-man-camera') { const el = document.getElementById('man-camera-file'); if (el) el.click(); }
         else if (act === 'clear-man-photo') {
+          if (STATE.manPhotoObjectUrl) { try { URL.revokeObjectURL(STATE.manPhotoObjectUrl); } catch (_) {} }
+          STATE.manPhotoObjectUrl = null;
           STATE.manPhotoPreview = null;
           STATE.manPhotoName = null;
           STATE.manPhotoError = null;
+          if (typeof resetTransientScrollLocks === 'function') resetTransientScrollLocks();
           const f1 = document.getElementById('man-photo-file');
           const f2 = document.getElementById('man-camera-file');
           if (f1) f1.value = '';
@@ -16856,25 +17088,38 @@
         }
       });
 
-      // Live search & duplicate checks without losing input focus
+      // Live search & duplicate checks without losing input focus (debounced 200ms)
+      let bietSearchDebounceTimer = 0;
+      function scheduleSearchRender(fn) {
+        if (bietSearchDebounceTimer) clearTimeout(bietSearchDebounceTimer);
+        bietSearchDebounceTimer = setTimeout(fn, 200);
+      }
       document.addEventListener('input', function (e) {
         const el = e.target;
         if (el.id === 'browse-q') {
           STATE.browseFilters.q = el.value;
-          const host = document.getElementById('browse-results');
-          if (host) host.innerHTML = renderBrowseCardsHtml();
+          scheduleSearchRender(function () {
+            const host = document.getElementById('browse-results');
+            if (host) host.innerHTML = renderBrowseCardsHtml();
+          });
         } else if (el.id === 'inv-q') {
           STATE.adminInvFilters.q = el.value;
-          const host = document.getElementById('inv-table-host');
-          if (host) host.innerHTML = renderAdminInventoryTableHtml();
+          scheduleSearchRender(function () {
+            const host = document.getElementById('inv-table-host');
+            if (host) host.innerHTML = renderAdminInventoryTableHtml();
+          });
         } else if (el.id === 'returns-q') {
           STATE.adminReturnsQ = el.value;
-          const host = document.getElementById('returns-content-host');
-          if (host) host.innerHTML = renderAdminReturnsContentHtml();
+          scheduleSearchRender(function () {
+            const host = document.getElementById('returns-content-host');
+            if (host) host.innerHTML = renderAdminReturnsContentHtml();
+          });
         } else if (el.id === 'users-q') {
           STATE.adminUserFilters.q = el.value;
-          const host = document.getElementById('users-content-host');
-          if (host) host.innerHTML = renderAdminUsersListHtml(currentUser());
+          scheduleSearchRender(function () {
+            const host = document.getElementById('users-content-host');
+            if (host) host.innerHTML = renderAdminUsersListHtml(currentUser());
+          });
         } else if (el.id === 'lost-name' || el.id === 'found-name') {
           const isLost = el.id === 'lost-name';
           const catId = document.getElementById(isLost ? 'lost-cat' : 'found-cat').value;
@@ -16902,16 +17147,51 @@
         }
       }
 
-      function updateFoundPhotoPreviewDom(safePreview, fileName) {
-        STATE.foundPhotoPreview = safePreview;
+      function resetTransientScrollLocks() {
+        try {
+          if (typeof hasOpenModal === 'function' && hasOpenModal()) return;
+          document.body.classList.remove('modal-open', 'printing-receipt');
+          document.documentElement.style.overflow = '';
+          document.documentElement.style.overflowY = '';
+          document.documentElement.style.touchAction = '';
+          document.body.style.overflow = '';
+          document.body.style.overflowY = '';
+          document.body.style.position = '';
+          document.body.style.touchAction = '';
+          document.querySelectorAll('.student-shell, .admin-shell, .student-main, .admin-main').forEach(function (el) {
+            el.style.overflow = '';
+            el.style.overflowY = '';
+            el.style.position = '';
+            el.style.touchAction = '';
+          });
+        } catch (_) {}
+      }
+
+      document.addEventListener('visibilitychange', function () {
+        if (!document.hidden) {
+          resetTransientScrollLocks();
+          setTimeout(resetTransientScrollLocks, 120);
+        }
+      });
+      window.addEventListener('pageshow', resetTransientScrollLocks);
+      window.addEventListener('focus', function () { setTimeout(resetTransientScrollLocks, 80); });
+
+      function updateFoundPhotoPreviewDom(dataUrl, fileName, objectUrl) {
+        if (STATE.foundPhotoObjectUrl && STATE.foundPhotoObjectUrl !== objectUrl) {
+          try { URL.revokeObjectURL(STATE.foundPhotoObjectUrl); } catch (_) {}
+        }
+        STATE.foundPhotoObjectUrl = objectUrl || null;
+        STATE.foundPhotoPreview = dataUrl;
         STATE.foundPhotoName = fileName;
         STATE.foundPhotoError = null;
+        const displaySrc = STATE.foundPhotoObjectUrl || dataUrl;
         const prevWrap = document.getElementById('found-photo-preview-wrap');
         if (prevWrap) {
-          prevWrap.innerHTML = '<div class="stack-xs" style="margin-top:10px;"><div class="row-between card-subtle" style="padding:8px 10px;"><div class="row" style="gap:8px;"><img src="' + esc(safePreview) + '" alt="Selected item preview" style="width:44px;height:44px;border-radius:8px;object-fit:cover;" /><div class="xsmall"><strong>' + esc(fileName) + '</strong><div class="muted">Local preview attached (cloud upload activates with Supabase Storage)</div></div></div><button type="button" class="btn btn-sm btn-outline" data-action="clear-found-photo">Remove</button></div><img src="' + esc(safePreview) + '" alt="Selected item preview" style="max-height:160px;width:100%;border-radius:10px;border:1px solid var(--border);object-fit:cover;" /></div>';
+          prevWrap.innerHTML = '<div class="stack-xs biet-photo-preview-frame" style="margin-top:10px;"><div class="row-between card-subtle" style="padding:8px 10px;"><div class="xsmall"><strong>' + esc(fileName) + '</strong><div class="muted">Optimized &amp; EXIF-stripped (max 1280px)</div></div><button type="button" class="btn btn-sm btn-outline" data-action="clear-found-photo">Remove</button></div><img class="biet-photo-preview-img" src="' + esc(displaySrc) + '" decoding="async" alt="Selected item preview" /></div>';
         } else {
           render();
         }
+        resetTransientScrollLocks();
       }
 
       function startFoundCameraStream() {
@@ -16953,13 +17233,26 @@
         canvasEl.height = Math.round(videoEl.videoHeight * scale);
         const ctx = canvasEl.getContext('2d');
         ctx.drawImage(videoEl, 0, 0, canvasEl.width, canvasEl.height);
-        const dataUrl = canvasEl.toDataURL('image/jpeg', 0.88);
         stopFoundCameraStream();
         STATE.cameraModalOpen = false;
         renderModals();
         const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
-        updateFoundPhotoPreviewDom(dataUrl, 'camera-' + stamp + '.jpg');
-        toast('Photo captured from camera.');
+        canvasEl.toBlob(function (blob) {
+          if (!blob) { toast('Could not capture photo. Please retry.'); resetTransientScrollLocks(); return; }
+          const objUrl = URL.createObjectURL(blob);
+          const r = new FileReader();
+          r.onload = function () {
+            canvasEl.width = 0;
+            canvasEl.height = 0;
+            updateFoundPhotoPreviewDom(String(r.result || ''), 'camera-' + stamp + '.jpg', objUrl);
+            toast('Photo captured from camera.');
+          };
+          r.onerror = function () {
+            try { URL.revokeObjectURL(objUrl); } catch (_) {}
+            resetTransientScrollLocks();
+          };
+          r.readAsDataURL(blob);
+        }, 'image/jpeg', 0.82);
       }
 
       document.addEventListener('change', function (e) {
@@ -16979,18 +17272,34 @@
             render();
             return;
           }
-          const reader = new FileReader();
-          reader.onload = function () {
-            const safePreview = (typeof reader.result === 'string' && /^data:image\/(png|jpeg|jpg|webp|gif);base64,[A-Za-z0-9+/=]+$/.test(reader.result)) ? reader.result : '';
-            if (!safePreview) {
-              STATE.foundPhotoError = 'Unsupported image format. Please choose a PNG, JPEG, or WebP photo.';
-              STATE.foundPhotoPreview = null;
-              render();
-              return;
-            }
-            updateFoundPhotoPreviewDom(safePreview, file.name || 'captured-photo.jpg');
-          };
-          reader.readAsDataURL(file);
+          if (window.BIET_DATA_LAYER && typeof window.BIET_DATA_LAYER.compressCameraFile === 'function') {
+            window.BIET_DATA_LAYER.compressCameraFile(file, 1280, 0.82).then(function (res) {
+              if (!res || !res.dataUrl) {
+                STATE.foundPhotoError = 'Could not process photo. Please choose another image.';
+                STATE.foundPhotoPreview = null;
+                render();
+                resetTransientScrollLocks();
+                return;
+              }
+              updateFoundPhotoPreviewDom(res.dataUrl, file.name || 'captured-photo.jpg', res.objectUrl);
+            });
+          } else {
+            const objUrl = URL.createObjectURL(file);
+            const reader = new FileReader();
+            reader.onload = function () {
+              const safePreview = (typeof reader.result === 'string' && /^data:image\/(png|jpeg|jpg|webp|gif);base64,[A-Za-z0-9+/=]+$/.test(reader.result)) ? reader.result : '';
+              if (!safePreview) {
+                try { URL.revokeObjectURL(objUrl); } catch (_) {}
+                STATE.foundPhotoError = 'Unsupported image format. Please choose a PNG, JPEG, or WebP photo.';
+                STATE.foundPhotoPreview = null;
+                render();
+                resetTransientScrollLocks();
+                return;
+              }
+              updateFoundPhotoPreviewDom(safePreview, file.name || 'captured-photo.jpg', objUrl);
+            };
+            reader.readAsDataURL(file);
+          }
           return;
         }
         const el = e.target;
@@ -17307,9 +17616,10 @@
             toast('Feedback access is restricted on this account.');
             return;
           }
+          const isQaExempt = isQaRateLimitExemptUser(u);
           const myRecent = STATE.feedbacks.filter((f) => f.userId === u.id && (Date.now() - new Date(f.createdAt).getTime()) < 24 * 3600 * 1000);
-          const maxDaily = isAdminUser(u) ? 10 : 2;
-          if (myRecent.length >= maxDaily) {
+          const maxDaily = isQaExempt ? 999 : (isAdminUser(u) ? 10 : 2);
+          if (!isQaExempt && myRecent.length >= maxDaily) {
             toast('Daily feedback limit reached.');
             renderModals();
             return;
@@ -17464,25 +17774,90 @@
         }
 
         if (form.id === 'report-lost-form' && u) {
-          const ref = nextRef('LST');
-          const itemName = document.getElementById('lost-name').value.trim();
-          const rawCatVal = document.getElementById('lost-cat').value;
-          const rawLocVal = document.getElementById('lost-loc').value;
-          const customCat = rawCatVal === '__OTHER__' ? (document.getElementById('lost-cat-custom')?.value || '').trim() : '';
-          const customLoc = rawLocVal === '__OTHER__' ? (document.getElementById('lost-loc-custom')?.value || '').trim() : '';
-          if (rawCatVal === '__OTHER__' && customCat.length < 2) { toast('Please enter a custom category name.'); return; }
-          if (rawLocVal === '__OTHER__' && customLoc.length < 2) { toast('Please enter a custom location name.'); return; }
+          const errBox = document.getElementById('lost-submit-error');
+          const submitBtn = document.getElementById('lost-submit-btn');
+          const clearErr = () => {
+            if (errBox) { errBox.textContent = ''; errBox.classList.add('hidden'); }
+            form.querySelectorAll('.biet-field-invalid').forEach((n) => { n.classList.remove('biet-field-invalid'); n.removeAttribute('aria-invalid'); });
+          };
+          const showErr = (msg, fieldEl) => {
+            if (errBox) { errBox.textContent = msg; errBox.classList.remove('hidden'); }
+            if (fieldEl) {
+              fieldEl.classList.add('biet-field-invalid');
+              fieldEl.setAttribute('aria-invalid', 'true');
+              try { fieldEl.scrollIntoView({ behavior: 'smooth', block: 'center' }); } catch (_) {}
+              try { fieldEl.focus({ preventScroll: true }); } catch (_) {}
+            } else if (errBox) {
+              try { errBox.scrollIntoView({ behavior: 'smooth', block: 'center' }); } catch (_) {}
+            }
+            toast(msg);
+          };
+          const setBusy = (busy, stageLabel) => {
+            STATE.isSubmitting = busy;
+            if (submitBtn) {
+              submitBtn.disabled = busy;
+              if (busy) {
+                if (document.activeElement && typeof document.activeElement.blur === 'function') {
+                  try { document.activeElement.blur(); } catch (_) {}
+                }
+                submitBtn.innerHTML = '<span class="biet-btn-spinner" aria-hidden="true"></span> ' + esc(stageLabel || 'Submitting…');
+              } else {
+                submitBtn.textContent = 'Submit Report';
+              }
+            }
+          };
+          if (STATE.isSubmitting) return;
+          clearErr();
+          const nameEl = document.getElementById('lost-name');
+          const itemName = (nameEl ? nameEl.value : '').trim();
+          if (itemName.length < 3) {
+            showErr('Please enter what you lost (at least 3 characters).', nameEl);
+            return;
+          }
+          const catEl = document.getElementById('lost-cat');
+          const locEl = document.getElementById('lost-loc');
+          const rawCatVal = catEl ? catEl.value : '';
+          const rawLocVal = locEl ? locEl.value : '';
+          const customCatEl = document.getElementById('lost-cat-custom');
+          const customLocEl = document.getElementById('lost-loc-custom');
+          const customCat = rawCatVal === '__OTHER__' ? (customCatEl ? customCatEl.value : '').trim() : '';
+          const customLoc = rawLocVal === '__OTHER__' ? (customLocEl ? customLocEl.value : '').trim() : '';
+          if (rawCatVal === '__OTHER__' && customCat.length < 2) {
+            showErr('Please enter a custom category name (at least 2 characters).', customCatEl);
+            return;
+          }
+          if (rawLocVal === '__OTHER__' && customLoc.length < 2) {
+            showErr('Please enter the exact campus location (at least 2 characters).', customLocEl);
+            return;
+          }
           const fallbackCatId = (STATE.categories.find((c) => /other/i.test(c.name)) || STATE.categories[STATE.categories.length - 1] || { id: '7' }).id;
           const fallbackLocId = (STATE.campusLocations.find((l) => /other/i.test(l.name)) || STATE.campusLocations[0] || { id: '1' }).id;
-          const catId = rawCatVal === '__OTHER__' ? Number(fallbackCatId) || fallbackCatId : Number(rawCatVal);
-          const locId = rawLocVal === '__OTHER__' ? Number(fallbackLocId) || fallbackLocId : Number(rawLocVal);
+          const catIdStr = String(rawCatVal === '__OTHER__' ? fallbackCatId : rawCatVal).trim();
+          const locIdStr = String(rawLocVal === '__OTHER__' ? fallbackLocId : rawLocVal).trim();
+          if (!catIdStr || catIdStr === 'NaN' || catIdStr === 'undefined') {
+            showErr('Please select a category.', catEl);
+            return;
+          }
+          if (!locIdStr || locIdStr === 'NaN' || locIdStr === 'undefined') {
+            showErr('Please select a campus location.', locEl);
+            return;
+          }
+          const catId = Number(catIdStr) || catIdStr;
+          const locId = Number(locIdStr) || locIdStr;
           const customTags = [customCat ? ('[Category: ' + customCat + ']') : '', customLoc ? ('[Location: ' + customLoc + ']') : ''].filter(Boolean).join(' ');
-          const rawDesc = document.getElementById('lost-desc').value.trim();
+          const rawDesc = (document.getElementById('lost-desc')?.value || '').trim();
           const defaultLostDesc = 'Lost item reported near ' + (customLoc || getLocName(locId) || 'BIET Campus');
           const safeLostDesc = rawDesc || defaultLostDesc;
           const fullDesc = customTags ? (customTags + ' ' + safeLostDesc) : safeLostDesc;
-          const lostVal = document.getElementById('lost-at') ? document.getElementById('lost-at').value : '';
-          const lostIso = lostVal ? new Date(lostVal).toISOString() : new Date().toISOString();
+          const lostAtEl = document.getElementById('lost-at');
+          const lostVal = lostAtEl ? lostAtEl.value : '';
+          const parsedLostDate = lostVal ? new Date(lostVal) : new Date();
+          if (Number.isNaN(parsedLostDate.getTime())) {
+            showErr('Please choose a valid date and time.', lostAtEl);
+            return;
+          }
+          const lostIso = parsedLostDate.toISOString();
+          const ref = nextRef('LST');
           const newLostRow = {
             id: makeClientId('lst'),
             reportRef: ref,
@@ -17492,21 +17867,41 @@
             lastSeenLocationId: locId,
             lostAt: lostIso,
             description: fullDesc,
-            distinctiveDetails: document.getElementById('lost-details').value.trim() || null,
+            distinctiveDetails: (document.getElementById('lost-details')?.value || '').trim() || null,
             reportStatus: 'OPEN',
             linkedRef: null,
             createdAt: new Date().toISOString(),
           };
           if (window.BIET_DATA_LAYER && window.BIET_DATA_LAYER.isLive()) {
-            persistLiveMutation('submit-lost-' + ref, () => window.BIET_DATA_LAYER.submitLostReport({
-              id: newLostRow.id, report_ref: newLostRow.reportRef, item_name: newLostRow.itemName,
-              category_id: String(newLostRow.categoryId), last_seen_location_id: String(newLostRow.lastSeenLocationId),
-              description: newLostRow.description, lost_at: newLostRow.lostAt
-            }), () => {
-              STATE.lostReports.unshift(newLostRow);
-              STATE.lastLostRef = ref;
-              toast('Lost report ' + ref + ' saved to campus database.');
-              render();
+            setBusy(true, 'Submitting…');
+            requestAnimationFrame(() => {
+              persistLiveMutation('submit-lost-' + newLostRow.id, () => window.BIET_DATA_LAYER.submitLostReport({
+                id: newLostRow.id, report_ref: newLostRow.reportRef, item_name: newLostRow.itemName,
+                category_id: catIdStr, last_seen_location_id: locIdStr,
+                description: newLostRow.description, lost_at: newLostRow.lostAt
+              }), (res) => {
+                const saved = res && res.serverRow;
+                const confirmedRef = (saved && saved.report_ref) ? String(saved.report_ref) : ref;
+                if (saved) {
+                  newLostRow.id = String(saved.id || newLostRow.id);
+                  newLostRow.reportRef = confirmedRef;
+                  newLostRow.reportStatus = saved.report_status || 'OPEN';
+                  newLostRow.reporterId = String(saved.reporter_id || u.id);
+                  newLostRow.categoryId = Number(saved.category_id) || saved.category_id || newLostRow.categoryId;
+                  newLostRow.lastSeenLocationId = Number(saved.last_seen_location_id) || saved.last_seen_location_id || newLostRow.lastSeenLocationId;
+                  newLostRow.description = saved.description || newLostRow.description;
+                  newLostRow.lostAt = saved.lost_at || newLostRow.lostAt;
+                  newLostRow.createdAt = saved.created_at || newLostRow.createdAt;
+                }
+                STATE.lostReports.unshift(newLostRow);
+                STATE.lastLostRef = confirmedRef;
+                setBusy(false);
+                toast('Lost report ' + confirmedRef + ' saved to campus database.');
+                render();
+              }, (errMsg) => {
+                setBusy(false);
+                showErr(errMsg || 'Could not save your lost report. Please try again.');
+              }, { skipRenderOnError: true });
             });
             return;
           }
@@ -17522,33 +17917,91 @@
         }
 
         if (form.id === 'report-found-form' && u) {
-          const ref = nextRef('FND');
-          const now = new Date().toISOString();
+          const errBox = document.getElementById('found-submit-error');
+          const submitBtn = document.getElementById('found-submit-btn');
+          const clearErr = () => {
+            if (errBox) { errBox.textContent = ''; errBox.classList.add('hidden'); }
+            form.querySelectorAll('.biet-field-invalid').forEach((n) => { n.classList.remove('biet-field-invalid'); n.removeAttribute('aria-invalid'); });
+          };
+          const showErr = (msg, fieldEl) => {
+            if (errBox) { errBox.textContent = msg; errBox.classList.remove('hidden'); }
+            if (fieldEl) {
+              fieldEl.classList.add('biet-field-invalid');
+              fieldEl.setAttribute('aria-invalid', 'true');
+              try { fieldEl.scrollIntoView({ behavior: 'smooth', block: 'center' }); } catch (_) {}
+              try { fieldEl.focus({ preventScroll: true }); } catch (_) {}
+            } else if (errBox) {
+              try { errBox.scrollIntoView({ behavior: 'smooth', block: 'center' }); } catch (_) {}
+            }
+            toast(msg);
+          };
+          const setBusy = (busy, stageLabel) => {
+            STATE.isSubmitting = busy;
+            if (submitBtn) {
+              submitBtn.disabled = busy;
+              if (busy) {
+                if (document.activeElement && typeof document.activeElement.blur === 'function') {
+                  try { document.activeElement.blur(); } catch (_) {}
+                }
+                submitBtn.innerHTML = '<span class="biet-btn-spinner" aria-hidden="true"></span> ' + esc(stageLabel || 'Submitting…');
+              } else {
+                submitBtn.textContent = 'Submit Report';
+              }
+            }
+          };
           if (STATE.isSubmitting) return;
-          STATE.isSubmitting = true;
-          const itemName = document.getElementById('found-name').value.trim();
-          const rawFoundCat = document.getElementById('found-cat').value;
-          const rawFoundLoc = document.getElementById('found-loc').value;
-          const customFoundCat = rawFoundCat === '__OTHER__' ? (document.getElementById('found-cat-custom')?.value || '').trim() : '';
-          const customFoundLoc = rawFoundLoc === '__OTHER__' ? (document.getElementById('found-loc-custom')?.value || '').trim() : '';
-          if (rawFoundCat === '__OTHER__' && customFoundCat.length < 2) { STATE.isSubmitting = false; toast('Please enter a custom category name.'); return; }
-          if (rawFoundLoc === '__OTHER__' && customFoundLoc.length < 2) { STATE.isSubmitting = false; toast('Please enter a custom location name.'); return; }
+          clearErr();
+          const now = new Date().toISOString();
+          const nameEl = document.getElementById('found-name');
+          const itemName = (nameEl ? nameEl.value : '').trim();
+          if (itemName.length < 3) {
+            showErr('Please enter what you found (at least 3 characters).', nameEl);
+            return;
+          }
+          const catEl = document.getElementById('found-cat');
+          const locEl = document.getElementById('found-loc');
+          const rawFoundCat = catEl ? catEl.value : '';
+          const rawFoundLoc = locEl ? locEl.value : '';
+          const customCatEl = document.getElementById('found-cat-custom');
+          const customLocEl = document.getElementById('found-loc-custom');
+          const customFoundCat = rawFoundCat === '__OTHER__' ? (customCatEl ? customCatEl.value : '').trim() : '';
+          const customFoundLoc = rawFoundLoc === '__OTHER__' ? (customLocEl ? customLocEl.value : '').trim() : '';
+          if (rawFoundCat === '__OTHER__' && customFoundCat.length < 2) {
+            showErr('Please enter a custom category name (at least 2 characters).', customCatEl);
+            return;
+          }
+          if (rawFoundLoc === '__OTHER__' && customFoundLoc.length < 2) {
+            showErr('Please enter the exact campus location (at least 2 characters).', customLocEl);
+            return;
+          }
           const fbFoundCatId = (STATE.categories.find((c) => /other/i.test(c.name)) || STATE.categories[STATE.categories.length - 1] || { id: '7' }).id;
           const fbFoundLocId = (STATE.campusLocations.find((l) => /other/i.test(l.name)) || STATE.campusLocations[0] || { id: '1' }).id;
-          const catId = rawFoundCat === '__OTHER__' ? Number(fbFoundCatId) || fbFoundCatId : Number(rawFoundCat);
-          const locId = rawFoundLoc === '__OTHER__' ? Number(fbFoundLocId) || fbFoundLocId : Number(rawFoundLoc);
+          const catIdStr = String(rawFoundCat === '__OTHER__' ? fbFoundCatId : rawFoundCat).trim();
+          const locIdStr = String(rawFoundLoc === '__OTHER__' ? fbFoundLocId : rawFoundLoc).trim();
+          if (!catIdStr || catIdStr === 'NaN' || catIdStr === 'undefined') {
+            showErr('Please select a category.', catEl);
+            return;
+          }
+          if (!locIdStr || locIdStr === 'NaN' || locIdStr === 'undefined') {
+            showErr('Please select a campus location.', locEl);
+            return;
+          }
+          const catId = Number(catIdStr) || catIdStr;
+          const locId = Number(locIdStr) || locIdStr;
           const foundCustomTags = [customFoundCat ? ('[Category: ' + customFoundCat + ']') : '', customFoundLoc ? ('[Location: ' + customFoundLoc + ']') : ''].filter(Boolean).join(' ');
-          const rawFoundDesc = document.getElementById('found-desc').value.trim();
+          const rawFoundDesc = (document.getElementById('found-desc')?.value || '').trim();
           const defaultFoundDesc = 'Found item reported at ' + (customFoundLoc || getLocName(locId) || 'BIET Campus');
           const safeFoundDesc = rawFoundDesc || defaultFoundDesc;
           const descVal = foundCustomTags ? (foundCustomTags + ' ' + safeFoundDesc) : safeFoundDesc;
-          if (itemName.length < 3) {
-            STATE.isSubmitting = false;
-            toast('Please enter a valid item name (min 3 characters).');
+          const foundAtEl = document.getElementById('found-at');
+          const foundVal = foundAtEl ? foundAtEl.value : '';
+          const parsedFoundDate = foundVal ? new Date(foundVal) : new Date(now);
+          if (Number.isNaN(parsedFoundDate.getTime())) {
+            showErr('Please choose a valid date and time.', foundAtEl);
             return;
           }
-          const foundVal = document.getElementById('found-at') ? document.getElementById('found-at').value : '';
-          const foundIso = foundVal ? new Date(foundVal).toISOString() : now;
+          const foundIso = parsedFoundDate.toISOString();
+          const ref = nextRef('FND');
           const newItemId = makeClientId('itm');
           const retainedPhoto = STATE.foundPhotoPreview || getDefaultPhotoForCategory(catId, false);
           const newFoundRow = {
@@ -17577,25 +18030,55 @@
             createdAt: now,
           };
           if (window.BIET_DATA_LAYER && window.BIET_DATA_LAYER.isLive()) {
-            persistLiveMutation('submit-found-' + ref, () => window.BIET_DATA_LAYER.submitFoundItem({
-              id: newFoundRow.id, found_report_ref: newFoundRow.foundReportRef, item_name: newFoundRow.itemName,
-              category_id: String(newFoundRow.categoryId), found_location_id: String(newFoundRow.foundLocationId),
-              public_description: newFoundRow.publicDescription, photo_data_url: STATE.foundPhotoPreview || '',
-              found_at: newFoundRow.foundAt
-            }), (res) => {
-              if (res && res.photoUrl) newFoundRow.photoUrl = res.photoUrl;
-              STATE.foundItems.unshift(newFoundRow);
-              STATE.lastFoundResult = { reportRef: ref };
-              STATE.foundPhotoPreview = null; STATE.foundPhotoName = null; STATE.foundPhotoError = null; STATE.foundFormStep = 1; STATE.isSubmitting = false;
-              toast('Found report ' + ref + ' saved to campus database.');
-              window.BIET_DATA_LAYER.sendPushEvent('NEW_FOUND_PENDING', {
-                title: 'New Found Item Pending Drop-Off',
-                body: itemName + ' (' + ref + ') is waiting for physical drop-off at the Admin Desk.',
-                url: '#/admin/found-reports'
-              });
-              render();
-            }, () => {
-              STATE.isSubmitting = false;
+            setBusy(true, STATE.foundPhotoPreview ? 'Uploading photo…' : 'Submitting…');
+            requestAnimationFrame(() => {
+              persistLiveMutation('submit-found-' + newItemId, () => window.BIET_DATA_LAYER.submitFoundItem({
+                id: newFoundRow.id, found_report_ref: newFoundRow.foundReportRef, item_name: newFoundRow.itemName,
+                category_id: catIdStr, found_location_id: locIdStr,
+                public_description: newFoundRow.publicDescription, photo_data_url: STATE.foundPhotoPreview || '',
+                found_at: newFoundRow.foundAt,
+                onStage: function (label) { setBusy(true, label); }
+              }), (res) => {
+                const saved = res && res.serverRow;
+                const confirmedRef = (saved && saved.found_report_ref) ? String(saved.found_report_ref) : ref;
+                if (saved) {
+                  newFoundRow.id = String(saved.id || newFoundRow.id);
+                  newFoundRow.foundReportRef = confirmedRef;
+                  newFoundRow.custodyStatus = saved.custody_status || 'AWAITING_DEPOSIT';
+                  newFoundRow.reportStatus = saved.report_status || 'OPEN';
+                  newFoundRow.finderId = String(saved.finder_id || u.id);
+                  newFoundRow.categoryId = Number(saved.category_id) || saved.category_id || newFoundRow.categoryId;
+                  newFoundRow.foundLocationId = Number(saved.found_location_id) || saved.found_location_id || newFoundRow.foundLocationId;
+                  newFoundRow.publicDescription = saved.public_description || newFoundRow.publicDescription;
+                  newFoundRow.foundAt = saved.found_at || newFoundRow.foundAt;
+                  newFoundRow.createdAt = saved.created_at || newFoundRow.createdAt;
+                  newFoundRow.isPublicListed = newFoundRow.reportStatus !== 'ARCHIVED' && newFoundRow.custodyStatus !== 'CANCELLED_NOT_DEPOSITED';
+                  if (newFoundRow.custodyHistory && newFoundRow.custodyHistory[0]) {
+                    newFoundRow.custodyHistory[0].note = 'Online found report ' + confirmedRef + ' registered; awaiting physical drop-off at BIET Admin Office.';
+                  }
+                }
+                newFoundRow.photoUrl = (res && res.photoUrl) ? res.photoUrl : '';
+                newFoundRow.photoDataUrl = newFoundRow.photoUrl;
+                newFoundRow.photoStorageMode = newFoundRow.photoUrl ? 'SUPABASE_STORAGE' : 'NONE';
+                STATE.foundItems.unshift(newFoundRow);
+                STATE.lastFoundResult = { reportRef: confirmedRef, photoWarning: (res && res.photoWarning) || null };
+                if (STATE.foundPhotoObjectUrl) { try { URL.revokeObjectURL(STATE.foundPhotoObjectUrl); } catch (_) {} }
+                STATE.foundPhotoObjectUrl = null;
+                STATE.foundPhotoPreview = null; STATE.foundPhotoName = null; STATE.foundPhotoError = null; STATE.foundFormStep = 1;
+                setBusy(false);
+                toast(res && res.photoWarning
+                  ? ('Found report ' + confirmedRef + ' saved (photo upload skipped — see notice).')
+                  : ('Found report ' + confirmedRef + ' saved to campus database.'));
+                window.BIET_DATA_LAYER.sendPushEvent('NEW_FOUND_PENDING', {
+                  title: 'New Found Item Pending Drop-Off',
+                  body: itemName + ' (' + confirmedRef + ') is waiting for physical drop-off at the Admin Desk.',
+                  url: '#/admin/found-reports'
+                });
+                render();
+              }, (errMsg) => {
+                setBusy(false);
+                showErr(errMsg || 'Could not save your found report. Please try again.');
+              }, { skipRenderOnError: true });
             });
             return;
           }
@@ -17604,8 +18087,11 @@
             'New Found Item Reported: ' + ref + ' (' + itemName + ')',
             'Found near ' + getLocName(locId) + '. Inspect Browse Items if this belongs to you.'
           );
-          STATE.lastFoundResult = { reportRef: ref };
-          STATE.foundPhotoPreview = null; STATE.foundPhotoName = null; STATE.foundPhotoError = null; STATE.foundFormStep = 1; STATE.isSubmitting = false;
+          STATE.lastFoundResult = { reportRef: ref, photoWarning: null };
+          if (STATE.foundPhotoObjectUrl) { try { URL.revokeObjectURL(STATE.foundPhotoObjectUrl); } catch (_) {} }
+          STATE.foundPhotoObjectUrl = null;
+          STATE.foundPhotoPreview = null; STATE.foundPhotoName = null; STATE.foundPhotoError = null; STATE.foundFormStep = 1;
+          setBusy(false);
           toast('Found report ' + ref + ' saved in Demo Mode (local preview only — live notifications require Supabase).');
           render();
           return;
@@ -18300,43 +18786,6 @@
       let _bietAuthSubscription = null;
       let _bietHydrationInFlight = null;
 
-      function clearSensitiveLiveState() {
-        STATE.claims = [];
-        STATE.adminLogs = [];
-        STATE.userSessions = [];
-        STATE.activityDrawer = null;
-        STATE.refreshingScopes = {};
-        STATE.phonePromptOpen = false;
-        STATE.phonePromptError = '';
-        STATE.phonePromptSaving = false;
-        STATE.profilePhoneSaving = false;
-        STATE.profilePhoneError = '';
-        STATE.profilePhoneMsg = '';
-        STATE.archivedFoundItems = [];
-        STATE.archivedLostReports = [];
-        STATE.adminInvTab = 'active';
-        STATE.showHiddenDropoffs = false;
-        STATE.showHiddenInventory = false;
-        STATE.showHiddenActivity = false;
-        STATE.deletingIds = {};
-        STATE.notifications = [];
-        STATE.receipts = [];
-        STATE.backups = [];
-        STATE.feedbackList = [];
-        STATE.flagReports = [];
-        STATE.currentUserId = null;
-        STATE.navBack = [];
-        STATE.navForward = [];
-        STATE.activeReceiptNumber = null;
-        STATE.inventoryDrawerItemId = null;
-        STATE.depositModalItemId = null;
-        STATE.moveStorageItemId = null;
-        STATE.addClueItemId = null;
-        STATE.handoverModalClaimId = null;
-        STATE.activeClaimChatId = null;
-        STATE.feedbackModalOpen = false;
-      }
-
       async function hydrateAuthenticatedLiveSession(opts) {
         if (!window.BIET_DATA_LAYER || !window.BIET_DATA_LAYER.isLive()) return;
         if (_bietHydrationInFlight) return _bietHydrationInFlight;
@@ -18767,10 +19216,24 @@
               syncHash('/login');
             }
             render();
-          } else if (event === 'SIGNED_IN' || event === 'TOKEN_REFRESHED' || event === 'USER_UPDATED') {
+          } else if (event === 'TOKEN_REFRESHED') {
+            if (!STATE.currentUserId) hydrateAuthenticatedLiveSession({ showToast: false });
+          } else if (event === 'SIGNED_IN' || event === 'USER_UPDATED') {
             hydrateAuthenticatedLiveSession({ showToast: false });
           }
         });
+        let oauthErrorMsg = '';
+        try {
+          const sp = new URLSearchParams(String(window.location.search || ''));
+          const hp = new URLSearchParams(String(window.location.hash || '').replace(/^#/, '').split('?').pop() || '');
+          const rawErr = sp.get('error_description') || hp.get('error_description') || sp.get('error') || hp.get('error') || '';
+          if (rawErr) {
+            oauthErrorMsg = 'Sign-in cancelled or failed: ' + String(rawErr).replace(/\+/g, ' ').slice(0, 220);
+            if (window.history && typeof window.history.replaceState === 'function') {
+              window.history.replaceState(null, '', window.location.pathname + '#/login');
+            }
+          }
+        } catch (_oauthErr) {}
         const sess = await dl.getSession();
         if (sess && sess.session) {
           if (initialPolicyRoute) STATE.route = initialPolicyRoute;
@@ -18783,7 +19246,7 @@
           STATE.authLifecycle = 'SIGNED_OUT';
           clearSensitiveLiveState();
           STATE.route = initialPolicyRoute || '/login';
-          render();
+          render(oauthErrorMsg || undefined);
         }
       }
 
@@ -18794,29 +19257,38 @@
         }
       });
 
+      let _atSearchDebounceTimer = 0;
       document.addEventListener('input', function (ev) {
         if (ev.target && ev.target.id === 'activity-tracker-search') {
-          STATE.activityTrackerQuery = String(ev.target.value || '');
+          const val = String(ev.target.value || '');
           const pos = ev.target.selectionStart;
-          render();
-          const inp = document.getElementById('activity-tracker-search');
-          if (inp) {
-            inp.focus();
-            try { if (typeof pos === 'number') inp.setSelectionRange(pos, pos); } catch (_) {}
-          }
+          STATE.activityTrackerQuery = val;
+          if (_atSearchDebounceTimer) clearTimeout(_atSearchDebounceTimer);
+          _atSearchDebounceTimer = setTimeout(function () {
+            render();
+            const inp = document.getElementById('activity-tracker-search');
+            if (inp) {
+              inp.focus();
+              try { if (typeof pos === 'number') inp.setSelectionRange(pos, pos); } catch (_) {}
+            }
+          }, 200);
         }
       });
 
+      let _laSearchDebounceTimer = 0;
       window.addEventListener('biet-la-search', function (ev) {
         const d = (ev && ev.detail) || {};
         STATE.loginActivityQuery = String(d.q || '');
         const pos = typeof d.pos === 'number' ? d.pos : STATE.loginActivityQuery.length;
-        render();
-        const inp = document.getElementById('login-activity-search');
-        if (inp) {
-          inp.focus();
-          try { inp.setSelectionRange(pos, pos); } catch (_) {}
-        }
+        if (_laSearchDebounceTimer) clearTimeout(_laSearchDebounceTimer);
+        _laSearchDebounceTimer = setTimeout(function () {
+          render();
+          const inp = document.getElementById('login-activity-search');
+          if (inp) {
+            inp.focus();
+            try { inp.setSelectionRange(pos, pos); } catch (_) {}
+          }
+        }, 200);
       });
 
       window.addEventListener('biet-man-photo-change', async function (ev) {
@@ -18833,25 +19305,31 @@
           return;
         }
         STATE.manPhotoError = null;
+        if (window.BIET_DATA_LAYER && typeof window.BIET_DATA_LAYER.compressCameraFile === 'function') {
+          const res = await window.BIET_DATA_LAYER.compressCameraFile(file, 1280, 0.82);
+          if (!res || !res.dataUrl) {
+            STATE.manPhotoError = 'Could not process image. Please try another photo.';
+            render();
+            if (typeof resetTransientScrollLocks === 'function') resetTransientScrollLocks();
+            return;
+          }
+          if (STATE.manPhotoObjectUrl) { try { URL.revokeObjectURL(STATE.manPhotoObjectUrl); } catch (_) {} }
+          STATE.manPhotoObjectUrl = res.objectUrl;
+          STATE.manPhotoPreview = res.dataUrl;
+          STATE.manPhotoName = file.name || 'walkin-item.jpg';
+          render();
+          if (typeof resetTransientScrollLocks === 'function') resetTransientScrollLocks();
+          return;
+        }
         const reader = new FileReader();
         reader.onload = async function () {
-          let cleanDataUrl = String(reader.result || '');
-          try {
-            if (window.BIET_DATA_LAYER && typeof window.BIET_DATA_LAYER.stripImageExifToBlob === 'function') {
-              const strippedBlob = await window.BIET_DATA_LAYER.stripImageExifToBlob(cleanDataUrl, file.type || 'image/jpeg');
-              if (strippedBlob) {
-                cleanDataUrl = await new Promise((resolve) => {
-                  const r2 = new FileReader();
-                  r2.onload = () => resolve(String(r2.result || cleanDataUrl));
-                  r2.onerror = () => resolve(cleanDataUrl);
-                  r2.readAsDataURL(strippedBlob);
-                });
-              }
-            }
-          } catch (_) {}
+          const cleanDataUrl = String(reader.result || '');
+          if (STATE.manPhotoObjectUrl) { try { URL.revokeObjectURL(STATE.manPhotoObjectUrl); } catch (_) {} }
+          STATE.manPhotoObjectUrl = null;
           STATE.manPhotoPreview = cleanDataUrl;
           STATE.manPhotoName = file.name || 'walkin-item.jpg';
           render();
+          if (typeof resetTransientScrollLocks === 'function') resetTransientScrollLocks();
         };
         reader.readAsDataURL(file);
       });
@@ -19941,12 +20419,54 @@
         }
       }
 
-      function tick(now) {
-        requestAnimationFrame(tick);
+      let orbRafId = 0;
+      let orbRunning = false;
+      let orbScrollPaused = false;
+      let orbScrollTimer = 0;
+      function scheduleOrbTick() {
+        if (orbRunning || document.hidden || orbScrollPaused) return;
+        orbRunning = true;
+        orbRafId = requestAnimationFrame(tick);
+      }
+      function stopOrbTick() {
+        orbRunning = false;
+        if (orbRafId) {
+          cancelAnimationFrame(orbRafId);
+          orbRafId = 0;
+        }
+      }
+      const ORB_DPR = Math.min(window.devicePixelRatio || 1, 1.5);
+      void ORB_DPR;
+      function pauseOrbsOnScroll() {
+        orbScrollPaused = true;
+        stopOrbTick();
+        if (orbScrollTimer) clearTimeout(orbScrollTimer);
+        orbScrollTimer = setTimeout(function () {
+          orbScrollPaused = false;
+          if (!document.hidden) {
+            lastTs = performance.now();
+            scheduleOrbTick();
+          }
+        }, 150);
+      }
+      window.addEventListener('scroll', pauseOrbsOnScroll, { passive: true, capture: true });
+      document.addEventListener('visibilitychange', function () {
         if (document.hidden) {
+          stopOrbTick();
+        } else {
+          lastTs = performance.now();
+          scheduleOrbTick();
+        }
+      });
+
+      function tick(now) {
+        orbRunning = false;
+        orbRafId = 0;
+        if (document.hidden || orbScrollPaused) {
           lastTs = now;
           return;
         }
+        scheduleOrbTick();
         const dt = Math.min(0.05, (now - lastTs) / 1000);
         lastTs = now;
         simTime += dt;
@@ -20025,7 +20545,7 @@
       mo.observe(document.body, { childList: true, subtree: true });
 
       scanDom();
-      requestAnimationFrame(tick);
+      scheduleOrbTick();
     })();
   </script>
 <style id="admin-glass">
@@ -20045,7 +20565,7 @@ html[data-theme="dark"] .admin-shell{--g:rgba(30,38,58,.55);--e:rgba(255,255,255
 
 
 .admin-shell .biet-timeline-item{background:var(--g)!important;border:1px solid var(--e)!important;border-radius:16px!important;box-shadow:0 6px 16px -10px rgba(15,23,42,.3)}
-@media (min-width:769px){.admin-shell:not(.mode-mobile) .admin-sidebar{position:relative!important;top:auto!important;margin:12px;height:auto!important;min-height:calc(100vh - 24px);align-self:stretch!important;overflow:visible!important;border-radius:24px;background:linear-gradient(165deg,rgba(24,36,68,.92),rgba(8,12,24,.86))!important;border:1px solid rgba(255,255,255,.14);box-shadow:0 24px 50px -16px rgba(8,14,36,.55);backdrop-filter:blur(20px)}.admin-shell:not(.mode-mobile) .admin-sidebar>nav,.admin-shell:not(.mode-mobile) .admin-sidebar .admin-nav{overflow-y:visible!important}}
+@media (min-width:769px){.admin-shell:not(.mode-mobile) .admin-sidebar{position:relative!important;top:auto!important;margin:12px;height:auto!important;min-height:calc(100dvh - 24px);align-self:stretch!important;overflow:visible!important;border-radius:24px;background:linear-gradient(165deg,rgba(24,36,68,.92),rgba(8,12,24,.86))!important;border:1px solid rgba(255,255,255,.14);box-shadow:0 24px 50px -16px rgba(8,14,36,.55);backdrop-filter:blur(20px)}.admin-shell:not(.mode-mobile) .admin-sidebar>nav,.admin-shell:not(.mode-mobile) .admin-sidebar .admin-nav{overflow-y:visible!important}}
 @media (max-width:768.98px){.admin-shell .admin-sidebar.open{background:linear-gradient(165deg,rgba(30,45,84,.78),rgba(8,12,24,.7))!important;border:1px solid rgba(255,255,255,.18);border-radius:0 24px 24px 0;box-shadow:24px 0 50px -12px rgba(8,14,36,.55),inset 0 1px 0 rgba(255,255,255,.2)!important;backdrop-filter:blur(18px) saturate(170%);-webkit-backdrop-filter:blur(18px) saturate(170%)}
 .admin-shell .admin-sidebar.open .admin-nav-btn.active{background:rgba(255,255,255,.14)!important;box-shadow:inset 3px 0 0 #f5b700,inset 0 1px 0 rgba(255,255,255,.18)}}
 @media (prefers-reduced-motion:reduce){.admin-shell *{transition:none!important}}
@@ -21156,18 +21676,18 @@ html[data-theme="dark"] .admin-shell{--g:rgba(30,38,58,.55);--e:rgba(255,255,255
     html:has(.admin-shell:not(.mode-mobile)),
     body:has(.admin-shell:not(.mode-mobile)) {
       overflow: hidden !important;
-      height: 100vh !important;
+      height: 100dvh !important;
     }
     .admin-shell:not(.mode-mobile) {
-      height: 100vh !important;
-      max-height: 100vh !important;
+      height: 100dvh !important;
+      max-height: 100dvh !important;
       min-height: 0 !important;
       overflow: hidden !important;
       align-items: stretch !important;
     }
     .admin-shell:not(.mode-mobile) > .admin-sidebar {
-      height: calc(100vh - 24px) !important;
-      max-height: calc(100vh - 24px) !important;
+      height: calc(100dvh - 24px) !important;
+      max-height: calc(100dvh - 24px) !important;
       min-height: 0 !important;
       overflow-y: auto !important;
       overflow-x: hidden !important;
@@ -21193,8 +21713,8 @@ html[data-theme="dark"] .admin-shell{--g:rgba(30,38,58,.55);--e:rgba(255,255,255
     }
     .admin-shell:not(.mode-mobile) > .admin-main,
     .admin-shell:not(.mode-mobile) > .admin-content-wrap {
-      height: 100vh !important;
-      max-height: 100vh !important;
+      height: 100dvh !important;
+      max-height: 100dvh !important;
       overflow-y: auto !important;
       overflow-x: hidden !important;
       overscroll-behavior: contain;
@@ -21375,15 +21895,16 @@ html[data-theme="dark"] .admin-shell{--g:rgba(30,38,58,.55);--e:rgba(255,255,255
     -webkit-backdrop-filter: none !important;
   }
 
-  @media (min-width: 521px) {
+  @media (min-width: 769px) {
     .student-shell {
-      padding: 20px 16px 28px !important;
+      padding: 20px 24px 28px !important;
       height: 100dvh !important;
       overflow: hidden !important;
     }
     .student-app-frame {
       width: 100% !important;
-      max-width: 420px !important;
+      max-width: 1040px !important;
+      margin: 0 auto !important;
       height: 100% !important;
       max-height: 100% !important;
       min-height: 0 !important;
@@ -21404,13 +21925,18 @@ html[data-theme="dark"] .admin-shell{--g:rgba(30,38,58,.55);--e:rgba(255,255,255
     .student-shell .student-header {
       border-radius: 34px 34px 0 0 !important;
       flex-shrink: 0 !important;
+      width: 100% !important;
+      padding-left: 24px !important;
+      padding-right: 24px !important;
     }
     .student-shell .student-main {
       flex: 1 1 auto !important;
       min-height: 0 !important;
       overflow-y: auto !important;
       overflow-x: clip !important;
-      padding-bottom: 24px !important;
+      padding-left: 24px !important;
+      padding-right: 24px !important;
+      padding-bottom: 110px !important;
     }
     .student-shell .mobile-bottom-nav {
       position: sticky !important;
@@ -21419,8 +21945,8 @@ html[data-theme="dark"] .admin-shell{--g:rgba(30,38,58,.55);--e:rgba(255,255,255
       right: auto !important;
       transform: none !important;
       margin: 12px auto 14px !important;
-      width: calc(100% - 28px) !important;
-      max-width: 392px !important;
+      width: calc(100% - 48px) !important;
+      max-width: 420px !important;
       flex-shrink: 0 !important;
       z-index: 40 !important;
     }
@@ -21765,8 +22291,8 @@ html[data-theme="dark"] .admin-shell{--g:rgba(30,38,58,.55);--e:rgba(255,255,255
     justify-content: center;
   }
   .biet-clean-login-col {
-    max-width: 420px !important;
-    width: calc(100% - 32px) !important;
+    width: min(92vw, 500px) !important;
+    max-width: 500px !important;
     padding: 36px 28px 28px !important;
     border-radius: 28px !important;
     margin: 24px auto !important;
@@ -21792,9 +22318,9 @@ html[data-theme="dark"] .admin-shell{--g:rgba(30,38,58,.55);--e:rgba(255,255,255
   }
   @media (max-width: 640px) {
     .biet-clean-login-col {
-      max-width: 420px !important;
-      width: calc(100% - 32px) !important;
-      padding: 36px 28px 28px !important;
+      width: min(92vw, 500px) !important;
+      max-width: 500px !important;
+      padding: 32px 22px 24px !important;
       margin: 56px auto 24px !important;
     }
   }
@@ -22046,6 +22572,235 @@ html[data-theme="dark"] .admin-shell{--g:rgba(30,38,58,.55);--e:rgba(255,255,255
       padding: 8px 6px !important;
       white-space: normal !important;
       font-size: 0.72rem !important;
+    }
+  }
+  /* Mobile Camera Photo Preview & Compositor-Safe Smooth Scrolling */
+  #found-photo-preview-wrap,
+  #man-photo-preview-wrap,
+  .biet-photo-preview-frame {
+    contain: layout paint;
+    will-change: auto;
+  }
+  .biet-photo-preview-img {
+    display: block;
+    width: 100%;
+    height: 160px;
+    object-fit: cover;
+    border-radius: 10px;
+    border: 1px solid var(--border);
+    background: #F1F5F9;
+    will-change: auto;
+  }
+  html, body, .student-main, .admin-main {
+    overflow-y: auto;
+    -webkit-overflow-scrolling: touch;
+    overscroll-behavior-y: contain;
+  }
+  @media (max-width: 520px) {
+    .student-shell, .admin-shell {
+      min-height: 100dvh !important;
+    }
+    #found-photo-preview-wrap,
+    #man-photo-preview-wrap,
+    .biet-photo-preview-frame,
+    .student-shell .card:has(#found-photo-preview-wrap img),
+    .admin-shell .card:has(#man-photo-preview-wrap img),
+    #report-found-form {
+      backdrop-filter: none !important;
+      -webkit-backdrop-filter: none !important;
+      will-change: auto !important;
+    }
+  }
+  /* =========================================================================
+     TWA Native Mobile Feel, Zoom Lock, Post-Camera Scroll & 60fps Polish
+     ========================================================================= */
+  html, body {
+    width: 100%;
+    max-width: 100%;
+    overflow-x: clip !important;
+    margin: 0;
+    padding: 0;
+    overscroll-behavior: none;
+    touch-action: manipulation;
+  }
+  .biet-btn-spinner {
+    display: inline-block;
+    width: 15px;
+    height: 15px;
+    border: 2.2px solid currentColor;
+    border-right-color: transparent;
+    border-radius: 50%;
+    animation: bietSpin 0.65s linear infinite;
+    vertical-align: -2px;
+    margin-right: 6px;
+  }
+  #lost-submit-btn,
+  #found-submit-btn {
+    min-height: 52px !important;
+    position: relative;
+    z-index: 5;
+  }
+  .biet-photo-preview-img {
+    max-height: 220px !important;
+    pointer-events: none !important;
+    touch-action: pan-y !important;
+  }
+  /* Restrict edge-to-edge layout strictly to phones/narrow screens (<= 768px) — never Desktop PWA standalone */
+  @media (min-width: 769px) {
+    .student-shell .cc-photo-grid-2,
+    .student-shell .bento-browse-grid {
+      display: grid !important;
+      grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)) !important;
+      gap: 16px !important;
+    }
+    .student-shell .bento-browse-grid > .item-card,
+    .student-shell .bento-browse-grid > .item-card:first-child {
+      grid-column: auto !important;
+      display: flex !important;
+      flex-direction: column !important;
+      align-items: stretch !important;
+    }
+    .student-shell .cc-photo-thumb,
+    .student-shell .browse-thumb,
+    .student-shell .bento-browse-grid > .item-card:first-child > .browse-thumb {
+      height: 190px !important;
+      min-height: 190px !important;
+      max-height: 190px !important;
+      aspect-ratio: auto !important;
+      position: relative !important;
+      overflow: hidden !important;
+    }
+    .student-shell .cc-photo-thumb img,
+    .student-shell .browse-thumb img {
+      width: 100% !important;
+      height: 100% !important;
+      object-fit: cover !important;
+      display: block !important;
+    }
+  }
+  .student-shell .cc-photo-thumb .badge,
+  .student-shell .cc-photo-badge,
+  .student-shell .browse-thumb .badge {
+    position: absolute !important;
+    top: 10px !important;
+    left: 10px !important;
+    right: auto !important;
+    bottom: auto !important;
+    margin: 0 !important;
+    z-index: 2 !important;
+    font-size: 0.66rem !important;
+    padding: 3px 9px !important;
+    line-height: 1.25 !important;
+    max-width: calc(100% - 20px) !important;
+    white-space: nowrap !important;
+    overflow: hidden !important;
+    text-overflow: ellipsis !important;
+  }
+  @media (max-width: 768px) {
+    html {
+      scroll-padding-bottom: calc(116px + env(safe-area-inset-bottom, 0px)) !important;
+    }
+    #found-submit-btn,
+    #lost-submit-btn,
+    #report-found-form input,
+    #report-lost-form input,
+    #report-found-form textarea,
+    #report-lost-form textarea {
+      scroll-margin-bottom: calc(116px + env(safe-area-inset-bottom, 0px)) !important;
+    }
+    .student-shell .cc-photo-grid-2,
+    .student-shell .bento-browse-grid {
+      display: grid !important;
+      grid-template-columns: 1fr !important;
+      gap: 16px !important;
+    }
+    .student-shell .cc-photo-thumb,
+    .student-shell .browse-thumb,
+    .student-shell .bento-browse-grid > .item-card:first-child > .browse-thumb {
+      height: 170px !important;
+      min-height: 170px !important;
+      max-height: 170px !important;
+      aspect-ratio: auto !important;
+      position: relative !important;
+      overflow: hidden !important;
+    }
+    .student-shell .cc-photo-thumb img,
+    .student-shell .browse-thumb img {
+      width: 100% !important;
+      height: 100% !important;
+      object-fit: cover !important;
+      display: block !important;
+    }
+    .student-shell {
+      padding: 0 !important;
+      width: 100% !important;
+      max-width: 100% !important;
+      height: auto !important;
+      min-height: 100dvh !important;
+      overflow: visible !important;
+      align-items: stretch !important;
+    }
+    .student-app-frame {
+      width: 100% !important;
+      max-width: 100% !important;
+      min-height: 100dvh !important;
+      height: auto !important;
+      max-height: none !important;
+      margin: 0 !important;
+      border-radius: 0 !important;
+      border-left: none !important;
+      border-right: none !important;
+      border-top: none !important;
+      box-shadow: none !important;
+      overflow-x: clip !important;
+      overflow-y: visible !important;
+      flex: 1 1 auto !important;
+      min-width: 0 !important;
+    }
+    .student-shell .student-header {
+      border-radius: 0 !important;
+    }
+    .student-shell .student-main {
+      min-height: 0 !important;
+      overflow-y: auto !important;
+      -webkit-overflow-scrolling: touch !important;
+      touch-action: pan-y !important;
+      padding-bottom: calc(110px + env(safe-area-inset-bottom, 0px)) !important;
+    }
+    .student-shell .mobile-bottom-nav {
+      position: fixed !important;
+      left: 12px !important;
+      right: 12px !important;
+      bottom: calc(12px + env(safe-area-inset-bottom, 0px)) !important;
+      width: auto !important;
+      max-width: 440px !important;
+      margin: 0 auto !important;
+      transform: none !important;
+      z-index: 40 !important;
+    }
+    /* Prevent iOS/Android auto-zoom on focused form fields */
+    input, select, textarea {
+      font-size: max(16px, 1rem) !important;
+    }
+    /* Native touch chrome without blocking selection in inputs or copyable IDs */
+    button, a, .nav-item, .cc-dock-btn, .biet-chip, .tab-btn, .badge, .student-header {
+      -webkit-tap-highlight-color: transparent;
+      -webkit-touch-callout: none;
+      user-select: none;
+    }
+    input, textarea, code, .code-chip, .mono, [data-copy-ref] {
+      user-select: text !important;
+      -webkit-user-select: text !important;
+    }
+    /* 60fps mobile cards: crisp semi-opaque fill instead of expensive stacked blur */
+    .student-shell .card,
+    .student-shell .cc-photo-card,
+    .student-shell .item-card,
+    .student-shell .role-hero-10k,
+    .student-shell .cc-search-pill {
+      backdrop-filter: none !important;
+      -webkit-backdrop-filter: none !important;
+      background: rgba(255, 255, 255, 0.93) !important;
     }
   }
   .admin-shell .owner-sidebar .unread-pill {
